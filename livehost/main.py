@@ -1,0 +1,253 @@
+"""Titik masuk CLI.
+
+  python -m livehost.main demo                 # simulasi lengkap tanpa akun/API (dashboard di :8080)
+  python -m livehost.main run --title "..."    # live sungguhan (sesi uji, kecuali izin toko utama lengkap)
+  python -m livehost.main sync                 # sinkron basis pengetahuan sekali
+  python -m livehost.main style-guide data/transcripts/*.txt
+  python -m livehost.main report <session_id>
+  python -m livehost.main add-human-session --start ... --end ...
+  python -m livehost.main gen-key | hash-password | shopee-auth-url | shopee-auth <code>
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import json
+import logging
+import os
+import secrets
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .brain.llm import ClaudeLLM, FakeLLM
+from .brain.replies import ReplyEngine
+from .brain.script import RepetitionGuard, ScriptEngine, build_style_guide
+from .config import Settings, load_settings
+from .db import make_sessionmaker
+from .kb.store import KnowledgeBase
+from .kb.sync import KbSyncJob, seed_demo_kb
+from .media.speech import LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
+from .show.orchestrator import EventBus, Orchestrator
+
+log = logging.getLogger("livehost")
+
+
+def make_llm(s: Settings, override: str | None = None):
+    provider = override or s.llm_provider
+    return FakeLLM() if provider == "fake" else ClaudeLLM(s.llm_model)
+
+
+def make_shopee(s: Settings):
+    from .shopee.client import ShopeeClient, TokenStore
+
+    store = TokenStore(s.data_dir / "secrets" / "shop_tokens.enc", s.token_enc_key)
+    return ShopeeClient(s.shopee_partner_id, s.shopee_partner_key or "", s.shopee_shop_id, store, s.shopee_base_url)
+
+
+def load_style(s: Settings) -> str:
+    p = s.data_dir / "style_guide.md"
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def build(s: Settings, sm, live, llm, tts, avatar, compositor=None, kb_job=None) -> tuple[Orchestrator, EventBus]:
+    kb = KnowledgeBase(sm, s.kb_max_age_sec)
+    style = load_style(s)
+    guard = RepetitionGuard()
+    replies = ReplyEngine(llm, kb, style, effort=s.llm_reply_effort)
+    script = ScriptEngine(llm, kb, guard, style, effort=s.llm_script_effort)
+    bus = EventBus()
+    orch = Orchestrator(s, sm, kb, live, replies, script, Speaker(tts, avatar), guard, bus, compositor, kb_job)
+    return orch, bus
+
+
+async def serve_dashboard(s: Settings, sm, bus, orch) -> None:
+    import uvicorn
+
+    from .dashboard.app import Ctx, create_app
+
+    app = create_app(Ctx(s, sm, bus, orch))
+    config = uvicorn.Config(app, host=s.dashboard_host, port=s.dashboard_port, log_level="warning")
+    await uvicorn.Server(config).serve()
+
+
+# ---------------------------------------------------------------- perintah
+
+
+async def cmd_demo(args) -> None:
+    from .dashboard.app import hash_password
+    from .shopee.mock import MockLive
+
+    os.environ.setdefault("COOKIE_SECURE", "0")
+    s = load_settings()
+    s.database_url = f"sqlite:///{s.data_dir}/demo.db"
+    if Path(f"{s.data_dir}/demo.db").exists():
+        Path(f"{s.data_dir}/demo.db").unlink()
+    if not s.admin_password_hash:
+        pw = secrets.token_urlsafe(8)
+        os.environ["ADMIN_PASSWORD_HASH"] = hash_password(pw)
+        print(f"\n  Password dashboard demo: {pw}\n")
+    sm = make_sessionmaker(s.database_url)
+    seed_demo_kb(sm)
+    live = MockLive(comment_rate_per_min=args.rate, time_scale=s.time_scale)
+    orch, bus = build(s, sm, live, make_llm(s, args.llm), NullTTS(), NullAvatar(s.time_scale))
+    bus_printer = asyncio.create_task(_print_events(bus)) if args.verbose else None
+    await orch.start("Demo Host AI", cover_image_url="https://example.invalid/cover.jpg")
+    print(f"  Dashboard: http://{s.dashboard_host}:{s.dashboard_port}  (Ctrl+C untuk berhenti)\n")
+    tasks = [asyncio.create_task(orch.wait())]
+    if not args.no_dashboard:
+        tasks.append(asyncio.create_task(serve_dashboard(s, sm, bus, orch)))
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=args.minutes * 60 if args.minutes else None)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+    finally:
+        await orch.emergency_stop("demo selesai")
+        if bus_printer:
+            bus_printer.cancel()
+        from .reports import session_report
+
+        print(json.dumps(session_report(sm, orch.session_id)["summary"], indent=2, ensure_ascii=False))
+
+
+async def _print_events(bus) -> None:
+    q = bus.subscribe()
+    while True:
+        ev = await q.get()
+        if ev["type"] in ("comment", "utterance", "escalation"):
+            who = ev.get("username", ev.get("kind", ""))
+            print(f"[{ev['type']:<10}] {who:<12} {ev.get('text', '')}")
+
+
+async def cmd_run(args) -> None:
+    s = load_settings()
+    if s.is_test_live:
+        log.warning("Mode SESI UJI (aturan 6). Untuk toko utama isi ALLOW_MAIN_SHOP dan SHOPEE_AI_LIVE_APPROVAL_REF.")
+    sm = make_sessionmaker(s.database_url)
+    client = make_shopee(s)
+    kb_job = KbSyncJob(sm, s, client)
+    await kb_job.run_once()
+    if kb_job.last_error:
+        raise SystemExit(f"Sinkron KB gagal, live tidak dimulai: {kb_job.last_error}")
+
+    tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
+    avatar = LiveTalkingAvatar(s.livetalking_url, s.livetalking_session) if s.avatar_provider == "livetalking" \
+        else NullAvatar()
+    compositor = None
+    if s.compositor_enabled:
+        from .media.compositor import Compositor
+
+        compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
+    orch, bus = build(s, sm, client, make_llm(s), tts, avatar, compositor, kb_job)
+    await orch.start(args.title)
+    tasks = [asyncio.create_task(orch.wait()), asyncio.create_task(kb_job.run_forever()),
+             asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await orch.emergency_stop("proses dihentikan")
+        await client.aclose()
+
+
+async def cmd_sync(args) -> None:
+    s = load_settings()
+    sm = make_sessionmaker(s.database_url)
+    client = make_shopee(s) if s.shopee_partner_id else None
+    job = KbSyncJob(sm, s, client)
+    await job.run_once()
+    print("OK" if not job.last_error else f"GAGAL: {job.last_error}")
+
+
+async def cmd_style(args) -> None:
+    s = load_settings()
+    texts = [Path(p).read_text(encoding="utf-8") for p in args.files]
+    guide = await build_style_guide(make_llm(s), texts)
+    out = s.data_dir / "style_guide.md"
+    out.write_text(guide, encoding="utf-8")
+    print(f"Panduan gaya ditulis ke {out}. Periksa dan sunting sebelum dipakai.")
+
+
+def cmd_report(args) -> None:
+    from .reports import session_report
+
+    s = load_settings()
+    print(json.dumps(session_report(make_sessionmaker(s.database_url), args.session_id), indent=2, ensure_ascii=False))
+
+
+def cmd_add_human(args) -> None:
+    from .reports import add_human_session
+
+    s = load_settings()
+    metrics = json.loads(args.metrics) if args.metrics else {}
+    sid = add_human_session(make_sessionmaker(s.database_url), s.shopee_shop_id, datetime.fromisoformat(args.start),
+                            datetime.fromisoformat(args.end), metrics=metrics)
+    print(f"Sesi manusia tercatat: {sid}")
+
+
+async def cmd_auth_url(args) -> None:
+    s = load_settings()
+    print(make_shopee(s).auth_url(s.shopee_redirect_url))
+
+
+async def cmd_auth(args) -> None:
+    s = load_settings()
+    await make_shopee(s).exchange_code(args.code)
+    print("Token toko tersimpan terenkripsi.")
+
+
+def main(argv: list[str] | None = None) -> None:
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    p = argparse.ArgumentParser(prog="livehost")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("demo", help="simulasi lengkap tanpa akun")
+    d.add_argument("--minutes", type=float, default=0)
+    d.add_argument("--rate", type=float, default=12, help="komentar per menit")
+    d.add_argument("--llm", choices=["fake", "claude"], default="fake")
+    d.add_argument("--no-dashboard", action="store_true")
+    d.add_argument("-v", "--verbose", action="store_true")
+    r = sub.add_parser("run", help="live sungguhan")
+    r.add_argument("--title", required=True)
+    sub.add_parser("sync")
+    st = sub.add_parser("style-guide")
+    st.add_argument("files", nargs="+")
+    rp = sub.add_parser("report")
+    rp.add_argument("session_id", type=int)
+    h = sub.add_parser("add-human-session")
+    h.add_argument("--start", required=True)
+    h.add_argument("--end", required=True)
+    h.add_argument("--metrics", help='JSON, mis. {"gmv": 1500000, "viewers": 320}')
+    sub.add_parser("gen-key")
+    sub.add_parser("hash-password")
+    sub.add_parser("shopee-auth-url")
+    a = sub.add_parser("shopee-auth")
+    a.add_argument("code")
+    args = p.parse_args(argv)
+
+    if args.cmd == "gen-key":
+        from cryptography.fernet import Fernet
+
+        print(Fernet.generate_key().decode())
+    elif args.cmd == "hash-password":
+        from .dashboard.app import hash_password
+
+        pw = getpass.getpass("Password admin baru: ")
+        if len(pw) < 10:
+            sys.exit("Minimal 10 karakter")
+        print(hash_password(pw))
+    elif args.cmd == "report":
+        cmd_report(args)
+    elif args.cmd == "add-human-session":
+        cmd_add_human(args)
+    else:
+        fn = {"demo": cmd_demo, "run": cmd_run, "sync": cmd_sync, "style-guide": cmd_style,
+              "shopee-auth-url": cmd_auth_url, "shopee-auth": cmd_auth}[args.cmd]
+        try:
+            asyncio.run(fn(args))
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

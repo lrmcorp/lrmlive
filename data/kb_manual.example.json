@@ -1,0 +1,20 @@
+{
+  "_catatan": "Salin ke data/kb_manual.json lalu sunting. Hanya isi yang benar; AI hanya boleh mengucapkan isi file ini dan data toko.",
+  "policies": {
+    "retur": "Retur bisa dalam 3 hari setelah barang diterima lewat fitur Pengembalian di Shopee, barang belum dicuci dan label masih terpasang.",
+    "ongkir": "Ongkir dihitung otomatis oleh Shopee sesuai alamat pembeli.",
+    "cod": "Bisa COD (bayar di tempat) untuk alamat yang didukung Shopee."
+  },
+  "products": {
+    "1234567890": {
+      "aliases": ["kaos", "kaos polos"],
+      "claims": ["bahan adem dan menyerap keringat"],
+      "clip": "data/clips/kaos-demo.mp4",
+      "active": true
+    }
+  },
+  "promos": [
+    {"id": "malam1", "kind": "discount", "name": "Promo Live Malam", "detail": "potongan Rp10.000 untuk belanja minimal Rp100.000",
+     "start": "2027-01-10T22:00:00+07:00", "end": "2027-01-11T08:00:00+07:00"}
+  ]
+}

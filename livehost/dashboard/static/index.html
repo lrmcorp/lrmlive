@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard Host AI</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb; --red:#dc2626; --green:#16a34a; --amber:#d97706; --blue:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:12px; align-items:center; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; flex-wrap:wrap; }
+  h1 { font-size:16px; margin:0 8px 0 0; }
+  .pill { padding:2px 10px; border-radius:999px; font-weight:600; font-size:12px; background:#e5e7eb; }
+  .pill.live { background:#dcfce7; color:var(--green); } .pill.paused { background:#fef3c7; color:var(--amber); }
+  .pill.stopped { background:#fee2e2; color:var(--red); } .pill.test { background:#dbeafe; color:var(--blue); }
+  .stats { color:var(--muted); font-size:13px; }
+  .spacer { flex:1; }
+  button { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover { background:#f3f4f6; }
+  button.stop { background:var(--red); color:#fff; border-color:var(--red); font-weight:700; }
+  main { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; padding:12px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; min-height:300px; max-height:calc(100vh - 90px); }
+  section h2 { font-size:14px; margin:0; padding:10px 12px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; }
+  .list { overflow:auto; padding:6px 12px; flex:1; }
+  .item { padding:6px 0; border-bottom:1px dashed var(--line); }
+  .meta { color:var(--muted); font-size:12px; }
+  .tag { font-size:11px; padding:0 6px; border-radius:6px; background:#f3f4f6; margin-left:4px; }
+  .tag.escalated, .tag.escalate { background:#fee2e2; color:var(--red); } .tag.answered, .tag.reply { background:#dcfce7; color:var(--green); }
+  .tag.manual { background:#ede9fe; color:#6d28d9; } .tag.skipped { background:#fef3c7; color:var(--amber); }
+  textarea, input { font:inherit; width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
+  .row { display:flex; gap:6px; margin-top:4px; }
+  .compose { padding:10px 12px; border-top:1px solid var(--line); }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  #login { max-width:320px; margin:15vh auto; background:var(--card); padding:20px; border-radius:12px; border:1px solid var(--line); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>Dashboard Host AI</h1>
+  <p class="meta">Masuk dengan password admin.</p>
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+  <div class="row"><button id="loginBtn">Masuk</button></div>
+  <p id="loginErr" class="meta" style="color:var(--red)"></p>
+</div>
+
+<div id="app" class="hidden">
+<header>
+  <h1>Host AI · Shopee Live</h1>
+  <span id="state" class="pill">-</span>
+  <span id="testBadge" class="pill test hidden">AKUN/SESI UJI</span>
+  <span id="focus" class="stats"></span>
+  <span class="spacer"></span>
+  <span id="stats" class="stats"></span>
+  <button id="pauseBtn">Jeda</button>
+  <button id="resumeBtn">Lanjut</button>
+  <button id="stopBtn" class="stop">STOP DARURAT</button>
+</header>
+<main>
+  <section>
+    <h2>Komentar masuk <span class="meta" id="cCount"></span></h2>
+    <div class="list" id="comments"></div>
+  </section>
+  <section>
+    <h2>Perlu dicek admin <span class="meta">belum terjawab / diteruskan</span></h2>
+    <div class="list" id="escalated"></div>
+    <div class="compose">
+      <div class="meta">Ambil alih: ketik, AI akan mengucapkannya (prioritas tertinggi).</div>
+      <textarea id="manualText" rows="2" placeholder="Contoh: Kak Joko, untuk pertanyaan kesehatan silakan konsultasi ke dokter ya."></textarea>
+      <div class="row"><button id="sayBtn">Ucapkan sekarang</button></div>
+    </div>
+  </section>
+  <section>
+    <h2>Log ucapan AI <a href="#" id="reportLink" class="meta">laporan</a></h2>
+    <div class="list" id="utterances"></div>
+  </section>
+</main>
+<section style="margin:0 12px 12px" id="reportBox" class="hidden">
+  <h2>Laporan sesi <span><a href="#" id="csvLink" class="meta">unduh CSV</a> · <a href="#" id="closeReport" class="meta">tutup</a></span></h2>
+  <div class="list" id="report"></div>
+</section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+let sessionId = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, credentials: "same-origin", ...opts});
+  if (r.status === 401) { showLogin(); throw new Error("401"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.headers.get("content-type")?.includes("json") ? r.json() : r.text();
+}
+function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
+function showApp() { $("login").classList.add("hidden"); $("app").classList.remove("hidden"); }
+
+$("loginBtn").onclick = async () => {
+  try { await fetch("/api/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({password: $("pw").value})})
+          .then(r => { if (!r.ok) throw new Error("Password salah"); });
+        start(); } catch (e) { $("loginErr").textContent = e.message; }
+};
+$("pw").addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); });
+
+function setState(st) {
+  const el = $("state");
+  el.className = "pill " + (st.state || "");
+  el.textContent = {live:"LIVE", paused:"JEDA", stopped:"BERHENTI", idle:"BELUM MULAI"}[st.state] || st.state;
+  if (st.is_test !== undefined) $("testBadge").classList.toggle("hidden", !st.is_test);
+  if (st.stats) $("stats").textContent = `komentar ${st.stats.comments} · dijawab ${st.stats.answered} · ke admin ${st.stats.escalated} · terlewat ${st.stats.skipped}`;
+  if (st.session_id) sessionId = st.session_id;
+}
+
+function commentHtml(c) {
+  return `<div class="item" id="c${c.id}"><b>${esc(c.username)}</b><span class="tag ${esc(c.status)}">${esc(c.status)}</span>
+    <span class="tag">${esc(c.category)}</span><div>${esc(c.text)}</div></div>`;
+}
+function escalatedHtml(c) {
+  return `<div class="item" id="e${c.id}"><b>${esc(c.username)}</b><span class="tag ${esc(c.status)}">${esc(c.status)}</span>
+    <div>${esc(c.text)}</div>${c.note ? `<div class="meta">Catatan: ${esc(c.note)}</div>` : ""}
+    <div class="row"><input placeholder="Jawaban admin..." id="a${c.id}">
+    <button onclick="answer(${c.id}, '${esc(c.username)}')">Jawab</button>
+    <button onclick="ignoreC(${c.id})">Abaikan</button>
+    ${c.user_id ? `<button onclick="ban('${esc(c.user_id)}')">Blokir</button>` : ""}</div></div>`;
+}
+function utterHtml(u) {
+  return `<div class="item"><span class="tag ${esc(u.kind)}">${esc(u.kind)}</span> ${esc(u.text)}
+    ${u.fact_ids?.length ? `<div class="meta">fakta: ${u.fact_ids.map(esc).join(", ")}</div>` : ""}</div>`;
+}
+function prepend(id, html, max = 200) {
+  const box = $(id); box.insertAdjacentHTML("afterbegin", html);
+  while (box.children.length > max) box.lastChild.remove();
+}
+
+window.answer = async (id, username) => {
+  const text = $("a" + id).value.trim(); if (!text) return;
+  await api("/api/say", {method:"POST", body: JSON.stringify({text, comment_id: id})});
+  $("e" + id)?.remove();
+};
+window.ignoreC = async (id) => { await api(`/api/comments/${id}/ignore`, {method:"POST"}); $("e" + id)?.remove(); };
+window.ban = async (uid) => { if (confirm("Blokir pengguna ini dari komentar?")) await api("/api/ban", {method:"POST", body: JSON.stringify({user_id: uid})}); };
+
+$("sayBtn").onclick = async () => {
+  const text = $("manualText").value.trim(); if (!text) return;
+  await api("/api/say", {method:"POST", body: JSON.stringify({text})}); $("manualText").value = "";
+};
+$("pauseBtn").onclick = () => api("/api/pause", {method:"POST"});
+$("resumeBtn").onclick = () => api("/api/resume", {method:"POST"});
+$("stopBtn").onclick = async () => {
+  if (!confirm("Hentikan live SEKARANG? Sesi di Shopee akan diakhiri.")) return;
+  await api("/api/emergency-stop", {method:"POST", body: JSON.stringify({reason: "tombol stop darurat (admin)"})});
+};
+$("reportLink").onclick = async (e) => { e.preventDefault(); if (sessionId) showReport(sessionId); };
+$("closeReport").onclick = (e) => { e.preventDefault(); $("reportBox").classList.add("hidden"); };
+
+async function showReport(sid) {
+  const r = await api(`/api/report/${sid}`);
+  $("csvLink").href = `/api/report/${sid}.csv`;
+  const s = r.summary;
+  const cols = ["hour","gmv","orders","viewers","conversion","comments","questions","answered","escalated","missed","ready_p90_ms","latency_p50_ms","latency_p90_ms"];
+  $("report").innerHTML = `<p>Durasi ${s.duration_h} jam · GMV ${s.gmv} · GMV/jam ${s.gmv_per_hour} · pesanan ${s.orders} ·
+    tingkat jawab ${s.answer_rate ?? "-"} · jawaban siap p90 ${s.ready_p90_ms ?? "-"} ms · mulai diucapkan p90 ${s.latency_p90_ms ?? "-"} ms</p>
+    <table><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr>
+    ${r.hours.map(h => `<tr>${cols.map(c => `<td>${esc(c === "hour" ? h[c].slice(11,16) : (h[c] ?? "-"))}</td>`).join("")}</tr>`).join("")}</table>`;
+  $("reportBox").classList.remove("hidden");
+}
+
+async function loadInitial() {
+  const st = await api("/api/state"); setState(st);
+  if (st.state === "idle") return;
+  const cs = await api("/api/comments?limit=100"); $("comments").innerHTML = cs.map(commentHtml).join("");
+  const es = await api("/api/comments?status=escalated,skipped&limit=100"); $("escalated").innerHTML = es.map(escalatedHtml).join("");
+  const us = await api("/api/utterances?limit=100"); $("utterances").innerHTML = us.map(utterHtml).join("");
+}
+
+function connect() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    switch (ev.type) {
+      case "comment": prepend("comments", commentHtml(ev)); break;
+      case "comment_update": {
+        const el = document.querySelector(`#c${ev.id} .tag`); if (el) { el.className = "tag " + ev.status; el.textContent = ev.status; }
+        if (ev.status === "skipped") loadEscalated(); if (ev.status === "ignored") $("e" + ev.id)?.remove(); break; }
+      case "escalation": prepend("escalated", escalatedHtml({id: ev.id, username: ev.username, text: ev.text, note: ev.note, status: "escalated"})); break;
+      case "utterance": prepend("utterances", utterHtml(ev)); break;
+      case "status": setState({state: ev.state, is_test: ev.is_test, session_id: ev.session_id}); if (ev.reason) alert("Live berhenti: " + ev.reason); break;
+      case "metric": setState({state: "live", stats: ev.stats}); break;
+      case "focus": $("focus").textContent = "Produk: " + ev.name; break;
+      case "alert": console.warn(ev.text); break;
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 2000);
+}
+async function loadEscalated() {
+  const es = await api("/api/comments?status=escalated,skipped&limit=100"); $("escalated").innerHTML = es.map(escalatedHtml).join("");
+}
+async function start() { showApp(); await loadInitial(); connect(); setInterval(async () => setState(await api("/api/state")), 5000); }
+
+api("/api/state").then(() => start()).catch(() => showLogin());
+</script>
+</body>
+</html>

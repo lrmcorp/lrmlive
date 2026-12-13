@@ -8,6 +8,12 @@ Dokumen ini menjawab 4 permintaan di brief: (1) arsitektur dan pilihan teknologi
 
 ---
 
+## Keputusan yang sudah diambil (update 13 Des 2026)
+
+- **Shopee Open Platform:** toko sudah punya aplikasi. Langkah berikutnya: cek apakah modul livestream sudah aktif untuk aplikasi itu.
+- **Wajah dan suara:** tidak ada orang nyata yang bisa dipakai. Karena itu avatar dan suara dibuat **sintetis** (tidak meniru siapa pun) dan **eksklusif untuk toko ini**. Lihat bagian 1.5.
+- **Anggaran:** usulan plafon ada di bagian 2.1.
+
 ## Ringkasan
 
 - **Temuan terpenting: Shopee punya API live resmi untuk Indonesia.** Di Shopee Open Platform ada modul `v2.livestream.*` (khusus region TW, ID, TH) dengan endpoint untuk membuat sesi live, mengambil URL RTMP, **membaca komentar terbaru (`get_latest_comment_list`)**, membalas komentar, mengatur keranjang produk, dan menarik metrik sesi. Artinya baca komentar dan masuk ke Shopee Live **tidak perlu scraping**. Sumber ini masih dokumentasi SDK komunitas, jadi detail parameter, batas request (rate limit), dan syarat izin harus dicek di dokumen resmi dan ke tim Shopee di minggu pertama.
@@ -89,6 +95,21 @@ Kami menguji tiga kandidat dari brief, ditambah satu pembanding self-host.
 
 **Rekomendasi awal (dikunci setelah uji):** utamakan vendor yang mendukung **mode render-saja dengan audio dari kita**. Hanya dengan itu aturan 1 (jawaban dari KB) dan aturan 2 (label di frame) sepenuhnya di bawah kendali kita. Platform "all-in-one" yang memakai LLM dan naskah mereka sendiri sulit diaudit.
 
+### 1.5 Wajah dan suara sintetis (karena tidak ada host yang bisa dipakai)
+
+Aturan 5 brief: wajah dan suara hanya dari orang yang sudah tanda tangan persetujuan. Karena tidak ada orang seperti itu, pilihannya:
+
+| Opsi | Penilaian |
+|---|---|
+| **A. Wajah dan suara sintetis eksklusif (usulan)** | Wajah dirancang (generated), tidak diambil dari orang nyata. Suara dirancang dari deskripsi (mis. ElevenLabs Voice Design), bukan kloning. Vendor harus memberi lisensi tertulis bahwa avatar dan suara itu **eksklusif untuk toko ini** dan tidak dibuat dari wajah atau suara orang tertentu. Memenuhi aturan 4 dan 5. |
+| B. Avatar stok dari katalog vendor | Wajahnya milik aktor yang sudah memberi persetujuan ke vendor, jadi aturan 5 bisa dipenuhi lewat dokumen vendor. Tapi avatar stok dipakai banyak toko lain, sehingga **melanggar aturan 4** (satu avatar satu toko) kecuali vendor menjual lisensi eksklusif. Tidak disarankan. |
+| C. Menyewa talent dan kloning wajah serta suaranya | Paling natural, tapi butuh kontrak, honor, dan hak cabut. Bisa jadi tahap berikutnya kalau pilot berhasil. |
+
+Dampak ke desain:
+- Mesin naskah tetap belajar **gaya bicara** dari 3 sampai 5 transkrip live terbaik. Yang ditiru adalah pilihan kata dan pola jualan, bukan suara orangnya.
+- Uji Tahap 1 ditambah syarat: vendor bisa membuat avatar dari wajah sintetis dan memberi lisensi eksklusif tertulis.
+- Risiko baru: Help Center Shopee ID melarang host yang hanya bersuara tanpa menunjukkan identitas. Avatar sintetis menampilkan wajah, tapi perlu dikonfirmasi ke Shopee saat mengajukan izin live AI bahwa host sintetis berlabel "AI" diterima.
+
 > Catatan tentang repo referensi: **LiveTalking** relevan sebagai pembanding avatar self-host. **go-live-stream-ai** ternyata sistem deteksi objek (YOLOv4) pada video stream, bukan pembaca komentar, jadi tidak kami pakai untuk komponen komentar.
 
 ---
@@ -107,7 +128,25 @@ Asumsi: 720 jam live per bulan; rata-rata 60 komentar dijawab per jam (lebih ram
 | Monitoring, log, secret manager | US$30 | US$80 | |
 | **Total per bulan** | **±US$1.600** | **±US$9.000** | Kisaran realistis setelah memilih vendor: **US$1.500 sampai US$6.000** |
 
-Biaya satu kali (bukan bulanan): pembuatan avatar kustom dari wajah host (beberapa vendor menagih terpisah, mis. ±US$1.380 di Syntopia menurut satu ulasan), kloning suara, dan honor serta kontrak persetujuan host.
+Biaya satu kali (bukan bulanan): pembuatan avatar kustom (beberapa vendor menagih terpisah, mis. ±US$1.380 di Syntopia menurut satu ulasan) dan desain suara sintetis.
+
+### 2.1 Usulan anggaran
+
+Karena wajah dan suara sintetis, tidak ada biaya kloning atau honor talent. Tiga skenario untuk operasi 24 jam (kurs asumsi Rp16.500 per US$):
+
+| Skenario | Avatar | Suara (TTS) | LLM (Opus 5.5) | Server + monitoring | **Total per bulan** |
+|---|---:|---:|---:|---:|---:|
+| **Hemat:** avatar self-host LiveTalking di GPU sewaan | US$450 (GPU) | US$400 | US$900 | US$250 | **±US$2.000 (±Rp33 juta)** |
+| **Usulan:** vendor avatar, harga dinegosiasi ≤ US$0,05 per menit | US$1.500 sampai 2.200 | US$800 | US$900 | US$250 | **±US$3.450 sampai 4.150 (±Rp57 sampai 68 juta)** |
+| **Atas:** vendor tanpa diskon volume, TTS premium | US$4.300 | US$2.000 | US$1.200 | US$380 | **±US$7.900 (±Rp130 juta)** |
+
+**Usulan anggaran:**
+- **Plafon operasional: Rp75 juta per bulan (±US$4.500) untuk 24 jam.** Plafon ini menutup skenario Usulan dengan cadangan ±10%. Kalau penawaran vendor di Tahap 1 di atas plafon, kami jatuh ke skenario Hemat atau negosiasi ulang, bukan menaikkan anggaran diam-diam.
+- **Biaya satu kali: Rp25 sampai 50 juta** (±US$1.500 sampai 3.000) untuk avatar sintetis eksklusif, desain suara, dan trial vendor di Tahap 1.
+- **Bulan pilot** (Tahap 4, 22.00 sampai 08.00 atau 10 jam per malam): biaya pemakaian kira-kira 40% dari angka 24 jam, jadi **±Rp30 juta**, kecuali vendor menagih paket bulanan tetap.
+- Belum termasuk: biaya tim pengembang dan admin piket.
+
+Angka avatar dan suara baru pasti setelah penawaran resmi di Tahap 1. Kami laporkan ulang di akhir Tahap 1 dengan angka nyata.
 
 ---
 
@@ -148,7 +187,7 @@ Yang belum pasti dan harus dicek di minggu 1:
 | Kerusakan atau ketidakwajaran avatar setelah berjam-jam (drift, artefak) | Sedang | Uji stabilitas 8 jam di Tahap 1; restart terjadwal di jeda segmen. |
 | Konten tidak pantas dari komentar (provokasi, SARA, pertanyaan di luar produk) | Sedang | Filter, daftar topik yang ditolak dengan sopan, `ban_user_comment` lewat dashboard. |
 | Vendor lock-in / perubahan harga vendor | Sedang | Adapter avatar dan TTS sebagai antarmuka; LiveTalking sebagai cadangan. |
-| Persetujuan wajah dan suara (aturan 4 dan 5), UU PDP | Sedang | Kontrak tertulis dengan host (lingkup, durasi, hak cabut), satu avatar terikat satu `shop_id` di konfigurasi dan dicek saat sesi dibuat. |
+| Wajah dan suara sintetis (aturan 4 dan 5) | Sedang | Lisensi tertulis dari vendor: eksklusif untuk toko ini dan tidak dibuat dari orang tertentu. Satu avatar terikat satu `shop_id` di konfigurasi dan dicek saat sesi dibuat. Konfirmasi ke Shopee bahwa host sintetis berlabel AI diterima. |
 | Kebocoran kredensial toko | Sedang | Secret manager + KMS, akses minimal, `gitleaks`, rotasi kunci. |
 
 ---
@@ -157,7 +196,7 @@ Yang belum pasti dan harus dicek di minggu 1:
 
 | Tahap | Brief | Estimasi kami | Isi dan keluaran | Bergantung pada |
 |---|---|---|---|---|
-| 0. Persiapan (paralel dengan Tahap 1) | — | 2 sampai 3 hari | Pengajuan izin API livestream dan izin live AI, akun percobaan, akses ERP, kontrak host, 3 sampai 5 rekaman live terbaik | Shopee, tim toko |
+| 0. Persiapan (paralel dengan Tahap 1) | — | 2 sampai 3 hari | Cek izin modul livestream di aplikasi Shopee yang sudah ada, ajukan izin live AI, akun percobaan, akses ERP, 3 sampai 5 rekaman live terbaik | Shopee, tim toko |
 | 1. Uji vendor | 1 minggu | **1 sampai 1,5 minggu** | Uji 3 vendor + pembanding dengan naskah yang sama; uji TTS; laporan skor, latensi, cara masuk Shopee, biaya 24 jam; rekomendasi 1 vendor | Akses trial vendor (Syntopia dan BocaLive biasanya lewat sales) |
 | 2. KB + balas komentar | 1 minggu | **1,5 sampai 2 minggu** | Sinkron KB, connector Shopee, mesin balas dengan validator, set uji 200+ pertanyaan, demo di akun percobaan | Izin API livestream |
 | 3. Alur + dashboard + label AI | 1 minggu | **1,5 minggu** | Orchestrator, mesin naskah, compositor + label, dashboard (ambil alih, stop darurat, log) | Vendor terpilih |
@@ -170,10 +209,10 @@ Laporan progres singkat dan link demo diberikan di akhir setiap tahap, sesuai br
 
 ## 5. Keputusan yang Dibutuhkan dari Pemilik Proyek
 
-1. **Akun Shopee Open Platform:** sudah punya aplikasi (partner_id) atau perlu didaftarkan? Siapa kontak account manager Shopee?
+1. ~~Akun Shopee Open Platform~~: **sudah ada.** Masih perlu: kontak account manager Shopee, dan apakah modul livestream sudah aktif.
 2. **Sumber data produk:** ERP apa yang dipakai (atau cukup dari Shopee Seller API)?
-3. **Host:** siapa orang yang wajah dan suaranya dipakai, dan siapa yang menyiapkan kontrak persetujuannya?
-4. **Batas anggaran bulanan**, supaya rekomendasi vendor bisa disaring dari awal.
+3. ~~Host~~: **tidak ada**, dipakai wajah dan suara sintetis (bagian 1.5). Masih perlu: arahan karakter (usia, gender, gaya berpakaian, nada suara).
+4. **Anggaran:** setujui plafon Rp75 juta per bulan dan biaya satu kali Rp25 sampai 50 juta (bagian 2.1)?
 5. **Model LLM:** setuju mulai dengan Claude Opus 5.5 dan memutuskan turun model hanya berdasarkan hasil ukur di Tahap 2?
 6. **Admin piket** untuk pilot malam (22.00 sampai 08.00): siapa yang memantau dashboard?
 

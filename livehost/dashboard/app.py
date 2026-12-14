@@ -24,9 +24,6 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "lh_session"
 
 
-# ---------------------------------------------------------------- password & sesi
-
-
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     dk = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
@@ -110,6 +107,11 @@ def create_app(ctx: Ctx) -> FastAPI:
                             secure=os.environ.get("COOKIE_SECURE", "1") == "1")
         return {"ok": True}
 
+    @app.get("/api/me")
+    def me(request: Request):
+        # Tanpa auth: halaman memakai ini untuk memilih layar login tanpa memicu error 401 di konsol.
+        return {"logged_in": check_token(secret, request.cookies.get(COOKIE))}
+
     @app.post("/api/logout")
     def logout(response: Response):
         response.delete_cookie(COOKIE)
@@ -192,9 +194,15 @@ def create_app(ctx: Ctx) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "Sesi tidak ada")
 
-    @app.get("/api/report/{sid}.csv", dependencies=[Depends(auth)])
+    # Bukan "/{sid}.csv": rute JSON di atas menangkap "1.csv" lebih dulu lalu gagal parsing int (422).
+    @app.get("/api/report/{sid}/csv", dependencies=[Depends(auth)])
     def report_csv(sid: int):
-        return PlainTextResponse(hours_csv(session_report(ctx.sm, sid)), media_type="text/csv")
+        try:
+            rep = session_report(ctx.sm, sid)
+        except KeyError:
+            raise HTTPException(404, "Sesi tidak ada")
+        return PlainTextResponse(hours_csv(rep), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="laporan-sesi-{sid}.csv"'})
 
     @app.get("/api/compare", dependencies=[Depends(auth)])
     def cmp():

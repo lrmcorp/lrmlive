@@ -19,3 +19,4 @@ deploy/secrets/
 *.pem
 *.key
 bench_speech.csv
+shots/

@@ -41,8 +41,6 @@ class MockLive:
         self._task: asyncio.Task | None = None
         self.shop_id = 1
 
-    # ---- siklus sesi ----
-
     async def create_session(self, title: str, cover_image_url: str, description: str, is_test: bool) -> int:
         sid = next(self.session_counter)
         self.sessions[sid] = {"title": title, "is_test": is_test, "status": 0}
@@ -69,8 +67,6 @@ class MockLive:
 
     async def upload_image(self, path) -> str:
         return "https://example.invalid/cover.jpg"
-
-    # ---- komentar ----
 
     async def _generate(self) -> None:
         uid = itertools.count(100)

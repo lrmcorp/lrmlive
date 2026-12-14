@@ -1,4 +1,4 @@
-"""Basis pengetahuan: ubah data toko menjadi FAKTA yang boleh diucapkan AI.
+"""Basis pengetahuan: ubah data toko menjadi fakta yang boleh diucapkan AI.
 
 Setiap fakta punya `id` supaya setiap ucapan bisa dilacak ke sumbernya (log).
 Fakta harga/stok yang lebih tua dari batas umur (default 15 menit) TIDAK
@@ -64,8 +64,6 @@ class KnowledgeBase:
             return s.scalars(
                 select(Product).where(Product.item_id == item_id).options(selectinload(Product.variants))
             ).first()
-
-    # ---- fakta ----
 
     def product_facts(self, p: Product, now: datetime | None = None) -> list[Fact]:
         now = now or datetime.now(timezone.utc)

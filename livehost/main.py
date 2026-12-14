@@ -73,9 +73,6 @@ async def serve_dashboard(s: Settings, sm, bus, orch) -> None:
     await uvicorn.Server(config).serve()
 
 
-# ---------------------------------------------------------------- perintah
-
-
 async def cmd_demo(args) -> None:
     from .dashboard.app import hash_password
     from .shopee.mock import MockLive

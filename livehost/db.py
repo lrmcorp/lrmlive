@@ -28,16 +28,13 @@ class Base(DeclarativeBase):
     pass
 
 
-# ---------------------------------------------------------------- Basis pengetahuan
-
-
 class Product(Base):
     __tablename__ = "product"
     item_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
     aliases: Mapped[list] = mapped_column(JSON, default=list)  # nama panggilan dari admin
-    claims: Mapped[list] = mapped_column(JSON, default=list)  # klaim manfaat yang BOLEH diucapkan
+    claims: Mapped[list] = mapped_column(JSON, default=list)  # klaim manfaat yang boleh diucapkan
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     clip_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source: Mapped[str] = mapped_column(String(30), default="shopee")
@@ -76,9 +73,6 @@ class Policy(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-# ---------------------------------------------------------------- Live
-
-
 class AvatarBinding(Base):
     """Aturan 4: satu avatar hanya untuk satu akun toko (unik dua arah)."""
 
@@ -112,7 +106,7 @@ class Comment(Base):
     username: Mapped[str] = mapped_column(String(120))
     text: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(20), default="other")
-    # new | queued | answered | escalated | ignored | manual | skipped | duplicate
+    # new | queued | answered | escalated | ignored | manual | skipped | duplicate | seen
     status: Mapped[str] = mapped_column(String(20), default="new")
     reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     admin_note: Mapped[str | None] = mapped_column(Text, nullable=True)

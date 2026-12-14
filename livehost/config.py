@@ -44,11 +44,9 @@ def _float(name: str, default: float) -> float:
 
 @dataclass
 class Settings:
-    # --- Umum ---
     data_dir: Path = field(default_factory=lambda: Path(_env("DATA_DIR", "data")))
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL", "sqlite:///data/livehost.db"))
 
-    # --- Shopee ---
     shopee_partner_id: int = field(default_factory=lambda: _int("SHOPEE_PARTNER_ID", 0))
     shopee_shop_id: int = field(default_factory=lambda: _int("SHOPEE_SHOP_ID", 0))
     shopee_base_url: str = field(
@@ -62,19 +60,16 @@ class Settings:
     allow_main_shop: bool = field(default_factory=lambda: _bool("ALLOW_MAIN_SHOP", False))
     ai_live_approval_ref: str = field(default_factory=lambda: _env("SHOPEE_AI_LIVE_APPROVAL_REF", "") or "")
 
-    # --- Basis pengetahuan ---
     kb_sync_interval: int = field(default_factory=lambda: _int("KB_SYNC_INTERVAL", 600))  # <= 900 dtk
     kb_hot_stock_interval: int = field(default_factory=lambda: _int("KB_HOT_STOCK_INTERVAL", 90))
     kb_max_age_sec: int = field(default_factory=lambda: _int("KB_MAX_AGE_SEC", 900))  # 15 menit
     erp_csv_path: str = field(default_factory=lambda: _env("ERP_CSV_PATH", "") or "")
 
-    # --- LLM ---
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "claude"))  # claude | fake
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "claude-opus-5-5"))
     llm_reply_effort: str = field(default_factory=lambda: _env("LLM_REPLY_EFFORT", "low"))
     llm_script_effort: str = field(default_factory=lambda: _env("LLM_SCRIPT_EFFORT", "medium"))
 
-    # --- Suara & avatar ---
     tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "null"))  # piper | null
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
     piper_model: str = field(default_factory=lambda: _env("PIPER_MODEL", "") or "")
@@ -84,7 +79,6 @@ class Settings:
     # Aturan 4: satu avatar hanya untuk satu akun toko.
     avatar_id: str = field(default_factory=lambda: _env("AVATAR_ID", "avatar-sintetis-01"))
 
-    # --- Compositor ---
     compositor_enabled: bool = field(default_factory=lambda: _bool("COMPOSITOR_ENABLED", False))
     avatar_stream_url: str = field(default_factory=lambda: _env("AVATAR_STREAM_URL", "rtmp://127.0.0.1/live/avatar"))
     video_width: int = field(default_factory=lambda: _int("VIDEO_WIDTH", 720))
@@ -92,7 +86,6 @@ class Settings:
     video_fps: int = field(default_factory=lambda: _int("VIDEO_FPS", 25))
     video_bitrate: str = field(default_factory=lambda: _env("VIDEO_BITRATE", "2500k"))
 
-    # --- Pengatur alur ---
     cta_every_sec: int = field(default_factory=lambda: _int("CTA_EVERY_SEC", 300))
     voucher_every_sec: int = field(default_factory=lambda: _int("VOUCHER_EVERY_SEC", 600))
     greet_min_gap_sec: int = field(default_factory=lambda: _int("GREET_MIN_GAP_SEC", 30))
@@ -100,11 +93,10 @@ class Settings:
     # Pengali kecepatan untuk mode demo/simulasi (1.0 = waktu nyata).
     time_scale: float = field(default_factory=lambda: _float("TIME_SCALE", 1.0))
 
-    # --- Dashboard ---
     dashboard_host: str = field(default_factory=lambda: _env("DASHBOARD_HOST", "127.0.0.1"))
     dashboard_port: int = field(default_factory=lambda: _int("DASHBOARD_PORT", 8080))
 
-    # --- Rahasia (dibaca saat dibutuhkan, tidak disimpan di dataclass repr) ---
+    # Rahasia dibaca saat dibutuhkan, tidak disimpan di dataclass agar tidak bocor lewat repr.
     @property
     def shopee_partner_key(self) -> str | None:
         return secret("SHOPEE_PARTNER_KEY")

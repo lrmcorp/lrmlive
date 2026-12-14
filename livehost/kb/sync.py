@@ -2,9 +2,9 @@
 
 - Shopee : produk, varian, harga, stok, voucher aktif.
 - ERP    : CSV opsional (kolom: item_id,model_id,name,variant,price,original_price,stock)
-           — dipakai kalau stok di ERP lebih akurat daripada di Shopee.
+           Dipakai kalau stok di ERP lebih akurat daripada di Shopee.
 - Manual : `data/kb_manual.json` berisi kebijakan (retur, ongkir, COD),
-           alias produk, klaim manfaat yang BOLEH diucapkan, dan klip demo.
+           alias produk, klaim manfaat yang boleh diucapkan, dan klip demo.
 """
 
 from __future__ import annotations

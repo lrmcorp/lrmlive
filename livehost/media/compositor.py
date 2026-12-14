@@ -1,4 +1,4 @@
-"""Compositor video: avatar + klip demo + banner + LABEL "AI" -> RTMP Shopee.
+"""Compositor video: avatar + klip demo + banner + label "AI" -> RTMP Shopee.
 
 Aturan 2: label "AI" ditanam di setiap frame oleh `compose_frame`. Teks dan
 posisi label adalah KONSTANTA di kode ini. Tidak ada variabel environment,
@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 log = logging.getLogger(__name__)
 
-# ---- Label AI: konstanta, sengaja tidak bisa dikonfigurasi ----
+# Label AI sengaja berupa konstanta, tidak bisa dikonfigurasi (aturan 2).
 AI_LABEL_TEXT = "AI"
 AI_LABEL_SUBTEXT = "Host ini adalah AI"
 AI_LABEL_MARGIN = 16
@@ -85,7 +85,7 @@ def _banner_rgba(text: str, width: int) -> np.ndarray:
 
 
 def compose_frame(avatar: np.ndarray, clip: np.ndarray | None = None, banner: str | None = None) -> np.ndarray:
-    """Susun satu frame keluaran. Label AI SELALU ditambahkan di akhir."""
+    """Susun satu frame keluaran. Label AI selalu ditambahkan di akhir."""
     h, w = avatar.shape[:2]
     if clip is not None:
         out = clip.copy()

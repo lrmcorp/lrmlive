@@ -3,204 +3,624 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dashboard Host AI</title>
+<title>Dashboard Host AI Shopee Live</title>
+<!--
+  Draf tanpa arahan (R-37): belum ada DESIGN.md atau panduan merek. Dial ENERGY 1 / RHYTHM 1 / MOTION 1.
+  Reading this as: konsol operasional untuk satu admin piket malam yang memantau live jualan AI,
+  gaya utilitarian polos.
+-->
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb; --red:#dc2626; --green:#16a34a; --amber:#d97706; --blue:#2563eb; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
-  header { display:flex; gap:12px; align-items:center; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; flex-wrap:wrap; }
-  h1 { font-size:16px; margin:0 8px 0 0; }
-  .pill { padding:2px 10px; border-radius:999px; font-weight:600; font-size:12px; background:#e5e7eb; }
-  .pill.live { background:#dcfce7; color:var(--green); } .pill.paused { background:#fef3c7; color:var(--amber); }
-  .pill.stopped { background:#fee2e2; color:var(--red); } .pill.test { background:#dbeafe; color:var(--blue); }
-  .stats { color:var(--muted); font-size:13px; }
-  .spacer { flex:1; }
-  button { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button:hover { background:#f3f4f6; }
-  button.stop { background:var(--red); color:#fff; border-color:var(--red); font-weight:700; }
-  main { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; padding:12px; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; min-height:300px; max-height:calc(100vh - 90px); }
-  section h2 { font-size:14px; margin:0; padding:10px 12px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; }
-  .list { overflow:auto; padding:6px 12px; flex:1; }
-  .item { padding:6px 0; border-bottom:1px dashed var(--line); }
-  .meta { color:var(--muted); font-size:12px; }
-  .tag { font-size:11px; padding:0 6px; border-radius:6px; background:#f3f4f6; margin-left:4px; }
-  .tag.escalated, .tag.escalate { background:#fee2e2; color:var(--red); } .tag.answered, .tag.reply { background:#dcfce7; color:var(--green); }
-  .tag.manual { background:#ede9fe; color:#6d28d9; } .tag.skipped { background:#fef3c7; color:var(--amber); }
-  textarea, input { font:inherit; width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
-  .row { display:flex; gap:6px; margin-top:4px; }
-  .compose { padding:10px 12px; border-top:1px solid var(--line); }
-  table { border-collapse:collapse; width:100%; font-size:12px; }
-  th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:right; }
-  th:first-child, td:first-child { text-align:left; }
-  #login { max-width:320px; margin:15vh auto; background:var(--card); padding:20px; border-radius:12px; border:1px solid var(--line); }
-  .hidden { display:none !important; }
+  /* Netral hangat + satu aksen merah. Merahnya sama dengan label AI di video, dipakai hanya untuk
+     penanda AI dan tombol stop. Hijau, kuning, biru hanya untuk teks status dan selalu disertai kata. */
+  :root {
+    color-scheme: light;
+    --bg: #f5f5f4; --surface: #ffffff; --ink: #1c1917; --muted: #57534e;
+    --line: #e7e5e4; --field: #78716c; --hover: #f0efee; --active: #e7e5e4;
+    --ai: #c8102e; --stop-bg: #b91c1c; --stop-ink: #ffffff; --stop-hover: #991b1b;
+    --ok: #166534; --warn: #92400e; --info: #1e40af; --danger: #b91c1c; --focus: #1d4ed8;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1c1917; --surface: #292524; --ink: #f5f5f4; --muted: #d6d3d1;
+    --line: #44403c; --field: #78716c; --hover: #35302d; --active: #44403c;
+    --stop-bg: #fca5a5; --stop-ink: #1c1917; --stop-hover: #f87171;
+    --ok: #86efac; --warn: #fcd34d; --info: #93c5fd; --danger: #fca5a5; --focus: #93c5fd;
+  }
+  /* Tema otomatis mengikuti sistem: dashboard dipakai pukul 22.00 sampai 08.00. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #1c1917; --surface: #292524; --ink: #f5f5f4; --muted: #d6d3d1;
+      --line: #44403c; --field: #78716c; --hover: #35302d; --active: #44403c;
+      --stop-bg: #fca5a5; --stop-ink: #1c1917; --stop-hover: #f87171;
+      --ok: #86efac; --warn: #fcd34d; --info: #93c5fd; --danger: #fca5a5; --focus: #93c5fd;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+  * { box-sizing: border-box; }
+  /* Font sistem: alat kerja internal, tidak perlu memuat font, angka dan huruf Indonesia terbaca jelas. */
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem)/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1, h2, p { margin: 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  a { color: var(--info); }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  a[href], button, summary, label[for], select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .skip { position: absolute; left: 0.5rem; top: -4rem; background: var(--surface); padding: 0.75rem 1rem; z-index: 10; }
+  .skip:focus { top: 0.5rem; }
+
+  button, .btn {
+    font: inherit; min-height: 44px; padding: 0.5rem 1rem; border-radius: 4px;
+    border: 1px solid var(--field); background: var(--surface); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  button:hover:not(:disabled), .btn:hover { background: var(--hover); }
+  button:active:not(:disabled), .btn:active { background: var(--active); }
+  button:disabled { opacity: 0.5; border-style: dashed; }
+  button.primary { font-weight: 600; border-width: 2px; }
+  button.stop { background: var(--stop-bg); color: var(--stop-ink); border-color: var(--stop-bg); font-weight: 700; }
+  button.stop:hover:not(:disabled) { background: var(--stop-hover); border-color: var(--stop-hover); }
+  button.link { border: 0; background: none; padding: 0.5rem; color: var(--info); text-decoration: underline; }
+  button.link:hover:not(:disabled) { background: var(--hover); }
+
+  label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+  .hint { color: var(--muted); font-size: 0.875rem; }
+  input, textarea {
+    font: inherit; width: 100%; min-height: 44px; padding: 0.5rem 0.75rem; border-radius: 4px;
+    border: 1px solid var(--field); background: var(--surface); color: var(--ink);
+  }
+
+  .ai-mark { display: inline-block; background: var(--ai); color: #fff; font-weight: 800;
+             padding: 0 0.4em; border-radius: 3px; margin-right: 0.35em; }
+
+  /* Header lengket di layar lebar: tombol stop selalu terlihat. Ponsel diatur di bagian bawah file. */
+  .top { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; }
+  .bar h1 { font-size: clamp(1.05rem, 1rem + 0.3vw, 1.25rem); }
+  .state { font-weight: 700; }
+  .state[data-state="live"] { color: var(--ok); }
+  .state[data-state="paused"] { color: var(--warn); }
+  .state[data-state="stopped"] { color: var(--danger); }
+  .test-flag { color: var(--info); font-weight: 600; border: 1px solid currentColor; border-radius: 4px; padding: 0 0.4rem; }
+  .controls { display: flex; gap: 0.5rem; margin-left: auto; }
+  .facts { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; padding: 0 1rem 0.5rem; color: var(--muted); font-size: 0.875rem; }
+  .facts b { color: var(--ink); }
+  nav ul { display: flex; gap: 0.25rem; overflow-x: auto; padding: 0 0.5rem; border-top: 1px solid var(--line); }
+  nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem; white-space: nowrap; color: var(--ink); }
+
+  #notices { padding: 0 1rem; }
+  .notice { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between;
+            margin-top: 0.75rem; padding: 0.25rem 0.25rem 0.25rem 0.75rem; border: 1px solid var(--line);
+            border-left: 4px solid var(--danger); background: var(--surface); border-radius: 4px; }
+  .notice.info { border-left-color: var(--info); }
+
+  main { padding: 1rem; }
+  .board { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 1100px) {
+    .board { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    .panel .list { max-height: calc(100vh - 19rem); }
+  }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; scroll-margin-top: 10rem; }
+  .panel > h2 { font-size: 1rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
+  .panel > h2 .count { color: var(--muted); font-weight: 400; }
+  .panel .list { overflow-y: auto; max-height: 60vh; }
+  /* Antrean admin adalah satu-satunya panel yang menuntut keputusan: garis atas tebal menandai fokus layar. */
+  .panel.primary { border-top: 4px solid var(--ink); }
+  .state-msg { padding: 1rem; color: var(--muted); }
+  .state-msg.error { color: var(--danger); }
+
+  .item { padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .item:last-child { border-bottom: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.875rem; color: var(--muted); }
+  .meta .who { color: var(--ink); font-weight: 700; font-size: 1rem; }
+  .st-answered, .st-manual, .k-reply { color: var(--ok); font-weight: 600; }
+  .st-escalated, .st-skipped, .k-escalate { color: var(--warn); font-weight: 600; }
+  .k-manual { color: var(--info); font-weight: 600; }
+  .item .text { margin-top: 0.25rem; }
+  .item .note, .item .src { margin-top: 0.25rem; font-size: 0.875rem; color: var(--muted); }
+  .answer { margin-top: 0.75rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+  .row input { flex: 1 1 14rem; width: auto; }
+  .takeover { padding: 1rem; border-top: 1px solid var(--line); }
+  .takeover .hint { margin-bottom: 0.5rem; }
+
+  .report-body { padding: 1rem; }
+  .report-body .state-msg { padding: 0.75rem 0; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
+  .summary dt { color: var(--muted); font-size: 0.875rem; }
+  .summary dd { margin: 0; font-weight: 700; font-size: 1.125rem; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; padding: 0.5rem 0.75rem; color: var(--muted); }
+  th, td { padding: 0.4rem 0.75rem; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { color: var(--muted); font-weight: 600; }
+
+  .login { max-width: 24rem; margin: 10vh auto 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1.5rem; }
+  .login h2 { font-size: 1.125rem; margin-bottom: 0.25rem; }
+  .login form { margin-top: 1rem; }
+  .login button { margin-top: 0.75rem; width: 100%; }
+  .err { color: var(--danger); margin-top: 0.5rem; min-height: 1.5em; }
+
+  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem 1.5rem; color: var(--muted); font-size: 0.875rem; }
+  footer .actions { margin-left: auto; display: flex; gap: 0.5rem; }
+
+  /* Bayangan hanya untuk dialog: satu-satunya elemen yang benar-benar berada di atas halaman. */
+  dialog { border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; max-width: min(28rem, calc(100vw - 2rem));
+           background: var(--surface); color: var(--ink); box-shadow: 0 12px 32px rgb(0 0 0 / 0.25); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+  dialog h2 { font-size: 1.125rem; margin-bottom: 0.5rem; }
+  dialog .row { justify-content: flex-end; margin-top: 1rem; }
+
+  /* Ponsel: header lengket memakan hampir separuh layar. Header ikut tergulir, tombol jeda dan stop
+     pindah ke bilah bawah tetap agar selalu terjangkau ibu jari. */
+  @media (max-width: 640px) {
+    .top { position: static; }
+    .controls { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; margin: 0; padding: 0.5rem 1rem;
+                background: var(--surface); border-top: 1px solid var(--line); }
+    .controls button { flex: 1; }
+    body { padding-bottom: 4.5rem; }
+    nav ul { flex-wrap: wrap; }
+    .panel { scroll-margin-top: 1rem; }
+    footer .actions { margin-left: 0; }
+  }
 </style>
 </head>
 <body>
-<div id="login">
-  <h1>Dashboard Host AI</h1>
-  <p class="meta">Masuk dengan password admin.</p>
-  <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
-  <div class="row"><button id="loginBtn">Masuk</button></div>
-  <p id="loginErr" class="meta" style="color:var(--red)"></p>
-</div>
+<a class="skip" href="#antrian">Langsung ke antrean admin</a>
 
-<div id="app" class="hidden">
-<header>
-  <h1>Host AI · Shopee Live</h1>
-  <span id="state" class="pill">-</span>
-  <span id="testBadge" class="pill test hidden">AKUN/SESI UJI</span>
-  <span id="focus" class="stats"></span>
-  <span class="spacer"></span>
-  <span id="stats" class="stats"></span>
-  <button id="pauseBtn">Jeda</button>
-  <button id="resumeBtn">Lanjut</button>
-  <button id="stopBtn" class="stop">STOP DARURAT</button>
-</header>
-<main>
-  <section>
-    <h2>Komentar masuk <span class="meta" id="cCount"></span></h2>
-    <div class="list" id="comments"></div>
-  </section>
-  <section>
-    <h2>Perlu dicek admin <span class="meta">belum terjawab / diteruskan</span></h2>
-    <div class="list" id="escalated"></div>
-    <div class="compose">
-      <div class="meta">Ambil alih: ketik, AI akan mengucapkannya (prioritas tertinggi).</div>
-      <textarea id="manualText" rows="2" placeholder="Contoh: Kak Joko, untuk pertanyaan kesehatan silakan konsultasi ke dokter ya."></textarea>
-      <div class="row"><button id="sayBtn">Ucapkan sekarang</button></div>
+<header class="top">
+  <div class="bar">
+    <h1><span class="ai-mark">AI</span>Host Shopee Live</h1>
+    <span id="state" class="state" data-state="idle" hidden></span>
+    <span id="testFlag" class="test-flag" hidden>Sesi uji</span>
+    <span id="conn" class="hint" hidden></span>
+    <div class="controls" id="controls" hidden>
+      <button type="button" id="pauseBtn" disabled>Jeda</button>
+      <button type="button" id="stopBtn" class="stop" disabled>Stop darurat</button>
     </div>
+  </div>
+  <div class="facts" id="facts" hidden>
+    <span>Produk disorot: <b id="focus">belum ada</b></span>
+    <span>Komentar <b id="sComments">0</b></span>
+    <span>Dijawab AI <b id="sAnswered">0</b></span>
+    <span>Ke admin <b id="sEscalated">0</b></span>
+    <span>Terlewat <b id="sSkipped">0</b></span>
+  </div>
+  <nav aria-label="Panel dashboard" id="nav" hidden>
+    <ul>
+      <li><a href="#antrian">Perlu dicek (<span id="navCount">0</span>)</a></li>
+      <li><a href="#komentar">Komentar</a></li>
+      <li><a href="#ucapan">Ucapan AI</a></li>
+      <li><a href="#laporan">Laporan</a></li>
+    </ul>
+  </nav>
+</header>
+
+<div id="notices"></div>
+<p id="announce" class="sr-only" role="status" aria-live="polite"></p>
+
+<main id="main">
+  <section class="login" id="login" aria-labelledby="loginTitle" hidden>
+    <h2 id="loginTitle">Masuk sebagai admin</h2>
+    <p class="hint">Password admin dibuat dengan perintah <code>hash-password</code>. Pada mode demo, password tercetak di terminal.</p>
+    <form id="loginForm">
+      <label for="pw">Password admin</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button type="submit" class="primary" id="loginBtn">Masuk</button>
+      <p id="loginErr" class="err" role="alert"></p>
+    </form>
   </section>
-  <section>
-    <h2>Log ucapan AI <a href="#" id="reportLink" class="meta">laporan</a></h2>
-    <div class="list" id="utterances"></div>
-  </section>
+
+  <div id="app" hidden>
+    <div class="board">
+      <section class="panel primary" id="antrian" aria-labelledby="qTitle">
+        <h2 id="qTitle">Perlu dicek admin <span class="count" id="qCount"></span></h2>
+        <p class="state-msg" id="qState">Memuat antrean...</p>
+        <ul class="list" id="queue"></ul>
+        <form class="takeover" id="sayForm">
+          <label for="manualText">Ambil alih suara AI</label>
+          <p class="hint" id="manualHint">AI mengucapkan teks ini paling awal, sebelum jawaban, sapaan, dan naskah.</p>
+          <textarea id="manualText" rows="2" aria-describedby="manualHint" required></textarea>
+          <div class="row"><button type="submit" class="primary" id="sayBtn" disabled>Ucapkan sekarang</button></div>
+        </form>
+      </section>
+
+      <section class="panel" id="komentar" aria-labelledby="cTitle">
+        <h2 id="cTitle">Komentar masuk <span class="count" id="cCount"></span></h2>
+        <p class="state-msg" id="cState">Memuat komentar...</p>
+        <ul class="list" id="comments"></ul>
+      </section>
+
+      <section class="panel" id="ucapan" aria-labelledby="uTitle">
+        <h2 id="uTitle">Log ucapan AI</h2>
+        <p class="state-msg" id="uState">Memuat log...</p>
+        <ul class="list" id="utterances"></ul>
+      </section>
+    </div>
+
+    <section class="panel" id="laporan" aria-labelledby="rTitle" style="margin-top:1rem">
+      <h2 id="rTitle">Laporan sesi ini</h2>
+      <div class="report-body">
+        <div class="row" style="margin-top:0">
+          <button type="button" id="reportBtn" disabled>Muat laporan</button>
+          <a class="btn" id="csvLink" hidden>Unduh CSV per jam</a>
+        </div>
+        <p class="state-msg" id="rState">Laporan tersedia setelah live dimulai.</p>
+        <div id="report"></div>
+      </div>
+    </section>
+  </div>
 </main>
-<section style="margin:0 12px 12px" id="reportBox" class="hidden">
-  <h2>Laporan sesi <span><a href="#" id="csvLink" class="meta">unduh CSV</a> · <a href="#" id="closeReport" class="meta">tutup</a></span></h2>
-  <div class="list" id="report"></div>
-</section>
-</div>
+
+<footer>
+  <p>Setiap ucapan AI tercatat di log. Label AI tertanam di video dan tidak bisa dimatikan dari dashboard.</p>
+  <div class="actions">
+    <button type="button" class="link" id="themeBtn">Tema: otomatis</button>
+    <button type="button" class="link" id="logoutBtn" hidden>Keluar</button>
+  </div>
+</footer>
+
+<dialog id="confirmDlg" aria-labelledby="dlgTitle" aria-describedby="dlgBody">
+  <form method="dialog">
+    <h2 id="dlgTitle"></h2>
+    <p id="dlgBody"></p>
+    <div class="row">
+      <button value="cancel" id="dlgCancel">Batal</button>
+      <button value="ok" id="dlgOk" class="primary"></button>
+    </div>
+  </form>
+</dialog>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-let sessionId = null;
 
+// Semua data dari penonton masuk lewat textContent, tidak pernah lewat innerHTML atau atribut onclick.
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("data-") || k.startsWith("aria-") || k === "role" || k === "scope") n.setAttribute(k, v);
+    else n[k] = v;
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c);
+  return n;
+}
+
+const STATE_LABEL = {live: "Sedang live", paused: "Dijeda", stopped: "Berhenti", idle: "Live belum berjalan"};
+const STATUS_LABEL = {new: "baru", queued: "menunggu jawaban AI", answered: "dijawab AI", escalated: "diteruskan ke admin",
+  ignored: "diabaikan", manual: "dijawab admin", skipped: "terlewat", duplicate: "pertanyaan ulang",
+  seen: "tidak perlu dijawab"};
+// "duplicate" sudah tampil sebagai status "pertanyaan ulang", jadi kategorinya tidak ditulis dua kali.
+const CATEGORY_LABEL = {question: "pertanyaan", greeting: "sapaan", spam: "spam", abuse: "kasar", other: "obrolan", duplicate: ""};
+const KIND_LABEL = {script: "naskah", reply: "jawaban", greet: "sapaan", cta: "ajakan beli", voucher: "voucher",
+  manual: "teks admin", escalate: "diteruskan ke admin", system: "sistem"};
+const QUEUE_NOTE = {escalated: "AI tidak menemukan jawabannya di basis pengetahuan.",
+  skipped: "Terlewat: menunggu lebih dari 45 detik tanpa dijawab lisan."};
+
+const ui = {state: "idle", sessionId: null, ws: null, poll: null};
+const clock = (iso) => iso ? new Date(iso).toLocaleTimeString("id-ID", {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "";
+const nowIso = () => new Date().toISOString();
+
+class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 async function api(path, opts = {}) {
-  const r = await fetch(path, {headers: {"Content-Type": "application/json"}, credentials: "same-origin", ...opts});
-  if (r.status === 401) { showLogin(); throw new Error("401"); }
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  let r;
+  try {
+    r = await fetch(path, {headers: {"Content-Type": "application/json"}, credentials: "same-origin", ...opts});
+  } catch {
+    throw new ApiError(0, "Server tidak bisa dihubungi. Periksa koneksi atau apakah layanan masih berjalan.");
+  }
+  if (r.status === 401) { showLogin(); throw new ApiError(401, "Sesi login habis. Silakan masuk lagi."); }
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    throw new ApiError(r.status, detail || `Permintaan gagal (kode ${r.status}).`);
+  }
   return r.headers.get("content-type")?.includes("json") ? r.json() : r.text();
 }
-function showLogin() { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); }
-function showApp() { $("login").classList.add("hidden"); $("app").classList.remove("hidden"); }
 
-$("loginBtn").onclick = async () => {
-  try { await fetch("/api/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({password: $("pw").value})})
-          .then(r => { if (!r.ok) throw new Error("Password salah"); });
-        start(); } catch (e) { $("loginErr").textContent = e.message; }
-};
-$("pw").addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); });
+function notify(text, kind = "error") {
+  const box = $("notices");
+  const close = el("button", {type: "button", class: "link", textContent: "Tutup"});
+  const n = el("div", {class: "notice " + kind, role: kind === "error" ? "alert" : "status"}, el("p", {textContent: text}), close);
+  close.onclick = () => n.remove();
+  box.prepend(n);
+  while (box.children.length > 4) box.lastChild.remove();
+}
+function announce(text) { $("announce").textContent = ""; setTimeout(() => { $("announce").textContent = text; }, 30); }
+
+async function busy(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = label;
+  try { return await fn(); }
+  catch (e) { if (e.status !== 401) notify(e.message); return undefined; }
+  finally { btn.textContent = old; btn.disabled = false; applyControls(); }
+}
+
+const dlg = $("confirmDlg");
+function confirmAction(title, body, okLabel) {
+  $("dlgTitle").textContent = title; $("dlgBody").textContent = body; $("dlgOk").textContent = okLabel;
+  dlg.returnValue = "cancel";
+  dlg.showModal(); $("dlgCancel").focus();
+  return new Promise((resolve) => dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok"), {once: true}));
+}
+
+function showLogin() {
+  $("login").hidden = false; $("app").hidden = true;
+  for (const id of ["state", "testFlag", "conn", "controls", "facts", "nav", "logoutBtn"]) $(id).hidden = true;
+  if (ui.ws) { ui.ws.onclose = null; ui.ws.close(); ui.ws = null; }
+  clearInterval(ui.poll);
+  $("pw").focus();
+}
+function showApp() {
+  $("login").hidden = true; $("app").hidden = false;
+  for (const id of ["state", "conn", "controls", "facts", "nav", "logoutBtn"]) $(id).hidden = false;
+}
+
+function applyControls() {
+  const running = ui.state === "live" || ui.state === "paused";
+  $("pauseBtn").disabled = !running;
+  $("pauseBtn").textContent = ui.state === "paused" ? "Lanjutkan" : "Jeda";
+  $("stopBtn").disabled = !running;
+  $("sayBtn").disabled = !running;
+  $("reportBtn").disabled = !ui.sessionId;
+}
 
 function setState(st) {
-  const el = $("state");
-  el.className = "pill " + (st.state || "");
-  el.textContent = {live:"LIVE", paused:"JEDA", stopped:"BERHENTI", idle:"BELUM MULAI"}[st.state] || st.state;
-  if (st.is_test !== undefined) $("testBadge").classList.toggle("hidden", !st.is_test);
-  if (st.stats) $("stats").textContent = `komentar ${st.stats.comments} · dijawab ${st.stats.answered} · ke admin ${st.stats.escalated} · terlewat ${st.stats.skipped}`;
-  if (st.session_id) sessionId = st.session_id;
+  const prev = ui.state;
+  if (st.state) {
+    ui.state = st.state;
+    $("state").dataset.state = st.state;
+    $("state").textContent = STATE_LABEL[st.state] || st.state;
+  }
+  if (st.is_test !== undefined) $("testFlag").hidden = !st.is_test;
+  if (st.session_id) {
+    ui.sessionId = st.session_id;
+    $("csvLink").href = `/api/report/${st.session_id}/csv`; $("csvLink").hidden = false;
+    if ($("rState").dataset.loaded !== "1") $("rState").textContent = "Pilih Muat laporan untuk melihat angka per jam sesi ini.";
+  }
+  if (st.stats) {
+    $("sComments").textContent = st.stats.comments; $("sAnswered").textContent = st.stats.answered;
+    $("sEscalated").textContent = st.stats.escalated; $("sSkipped").textContent = st.stats.skipped;
+  }
+  if (st.state === "stopped" && st.stop_reason && prev !== "stopped") notify("Live berhenti: " + st.stop_reason);
+  applyControls();
+  if (prev === "idle" && st.state && st.state !== "idle") loadLists();
 }
 
-function commentHtml(c) {
-  return `<div class="item" id="c${c.id}"><b>${esc(c.username)}</b><span class="tag ${esc(c.status)}">${esc(c.status)}</span>
-    <span class="tag">${esc(c.category)}</span><div>${esc(c.text)}</div></div>`;
+const MSG_ID = {queue: "qState", comments: "cState", utterances: "uState"};
+const EMPTY = {
+  queue: () => ui.state === "idle" ? "Live belum berjalan. Pertanyaan yang tidak bisa dijawab AI akan muncul di sini."
+    : "Tidak ada pertanyaan yang menunggu. Pertanyaan yang tidak bisa dijawab AI dari basis pengetahuan muncul di sini.",
+  comments: () => ui.state === "idle" ? "Live belum berjalan. Komentar penonton muncul di sini setelah live dimulai."
+    : "Belum ada komentar di sesi ini.",
+  utterances: () => ui.state === "idle" ? "Live belum berjalan. Semua kalimat yang diucapkan AI tercatat di sini."
+    : "AI belum mengucapkan apa pun di sesi ini.",
+};
+function refreshEmpty(list, error) {
+  const msg = $(MSG_ID[list]);
+  msg.className = error ? "state-msg error" : "state-msg";
+  msg.textContent = error || EMPTY[list]();
+  msg.hidden = !error && $(list).children.length > 0;
+  const n = $("queue").children.length;
+  $("qCount").textContent = n ? `(${n})` : ""; $("navCount").textContent = n;
+  const nc = $("comments").children.length;
+  $("cCount").textContent = nc ? `(${nc})` : "";
 }
-function escalatedHtml(c) {
-  return `<div class="item" id="e${c.id}"><b>${esc(c.username)}</b><span class="tag ${esc(c.status)}">${esc(c.status)}</span>
-    <div>${esc(c.text)}</div>${c.note ? `<div class="meta">Catatan: ${esc(c.note)}</div>` : ""}
-    <div class="row"><input placeholder="Jawaban admin..." id="a${c.id}">
-    <button onclick="answer(${c.id}, '${esc(c.username)}')">Jawab</button>
-    <button onclick="ignoreC(${c.id})">Abaikan</button>
-    ${c.user_id ? `<button onclick="ban('${esc(c.user_id)}')">Blokir</button>` : ""}</div></div>`;
+
+function commentItem(c) {
+  return el("li", {class: "item", id: "c" + c.id},
+    el("div", {class: "meta"},
+      el("span", {class: "who", textContent: c.username}),
+      c.received_at ? el("time", {dateTime: c.received_at, textContent: clock(c.received_at)}) : null,
+      el("span", {class: "st-" + c.status, "data-status": "", textContent: STATUS_LABEL[c.status] || c.status}),
+      CATEGORY_LABEL[c.category] ?? c.category ? el("span", {textContent: CATEGORY_LABEL[c.category] ?? c.category}) : null),
+    el("p", {class: "text", textContent: c.text}));
 }
-function utterHtml(u) {
-  return `<div class="item"><span class="tag ${esc(u.kind)}">${esc(u.kind)}</span> ${esc(u.text)}
-    ${u.fact_ids?.length ? `<div class="meta">fakta: ${u.fact_ids.map(esc).join(", ")}</div>` : ""}</div>`;
+function queueItem(c) {
+  const inputId = "a" + c.id;
+  return el("li", {class: "item", id: "e" + c.id, "data-id": c.id, "data-user": c.user_id || "", "data-name": c.username},
+    el("div", {class: "meta"},
+      el("span", {class: "who", textContent: c.username}),
+      c.received_at ? el("time", {dateTime: c.received_at, textContent: clock(c.received_at)}) : null,
+      el("span", {class: "st-" + c.status, textContent: STATUS_LABEL[c.status] || c.status})),
+    el("p", {class: "text", textContent: c.text}),
+    el("p", {class: "note", textContent: c.note ? "Catatan AI: " + c.note : QUEUE_NOTE[c.status] || ""}),
+    el("form", {class: "answer"},
+      el("label", {htmlFor: inputId, textContent: `Jawaban untuk ${c.username}`}),
+      el("div", {class: "row"},
+        el("input", {id: inputId, name: "text", required: true, autocomplete: "off"}),
+        el("button", {type: "submit", class: "primary", textContent: "Ucapkan jawaban"}),
+        el("button", {type: "button", "data-action": "ignore", textContent: "Abaikan"}),
+        c.user_id ? el("button", {type: "button", "data-action": "ban", textContent: "Blokir"}) : null)));
 }
-function prepend(id, html, max = 200) {
-  const box = $(id); box.insertAdjacentHTML("afterbegin", html);
+function utterItem(u) {
+  return el("li", {class: "item"},
+    el("div", {class: "meta"},
+      u.at ? el("time", {dateTime: u.at, textContent: clock(u.at)}) : null,
+      el("span", {class: "k-" + u.kind, textContent: KIND_LABEL[u.kind] || u.kind})),
+    el("p", {class: "text", textContent: u.text}),
+    u.fact_ids?.length ? el("p", {class: "src", textContent: "Sumber fakta: " + u.fact_ids.join(", ")}) : null);
+}
+function prepend(list, node, max = 200) {
+  const box = $(list); box.prepend(node);
   while (box.children.length > max) box.lastChild.remove();
+  refreshEmpty(list);
 }
 
-window.answer = async (id, username) => {
-  const text = $("a" + id).value.trim(); if (!text) return;
-  await api("/api/say", {method:"POST", body: JSON.stringify({text, comment_id: id})});
-  $("e" + id)?.remove();
-};
-window.ignoreC = async (id) => { await api(`/api/comments/${id}/ignore`, {method:"POST"}); $("e" + id)?.remove(); };
-window.ban = async (uid) => { if (confirm("Blokir pengguna ini dari komentar?")) await api("/api/ban", {method:"POST", body: JSON.stringify({user_id: uid})}); };
+async function loadList(list, path, render) {
+  if (ui.state === "idle") { $(list).replaceChildren(); refreshEmpty(list); return; }
+  try { $(list).replaceChildren(...(await api(path)).map(render)); refreshEmpty(list); }
+  catch (e) { if (e.status !== 401) refreshEmpty(list, `Gagal memuat: ${e.message} Muat ulang halaman untuk mencoba lagi.`); }
+}
+const loadQueue = () => loadList("queue", "/api/comments?status=escalated,skipped&limit=100", queueItem);
+function loadLists() {
+  return Promise.all([
+    loadQueue(),
+    loadList("comments", "/api/comments?limit=100", commentItem),
+    loadList("utterances", "/api/utterances?limit=100", utterItem),
+  ]);
+}
 
-$("sayBtn").onclick = async () => {
+$("queue").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const item = e.target.closest("li");
+  const text = e.target.elements.text.value.trim(); if (!text) return;
+  const ok = await busy(e.target.querySelector("button[type=submit]"), "Mengirim...",
+    () => api("/api/say", {method: "POST", body: JSON.stringify({text, comment_id: Number(item.dataset.id)})}));
+  if (ok) { item.remove(); refreshEmpty("queue"); announce(`Jawaban untuk ${item.dataset.name} masuk antrean paling awal.`); }
+});
+$("queue").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-action]"); if (!btn) return;
+  const item = btn.closest("li"); const name = item.dataset.name;
+  if (btn.dataset.action === "ignore") {
+    const ok = await busy(btn, "Menyimpan...", () => api(`/api/comments/${item.dataset.id}/ignore`, {method: "POST"}));
+    if (ok) { item.remove(); refreshEmpty("queue"); announce(`Komentar ${name} diabaikan.`); }
+  } else if (btn.dataset.action === "ban") {
+    if (!await confirmAction(`Blokir ${name}?`, `${name} tidak bisa berkomentar lagi di live ini. Blokir dikirim ke Shopee.`, "Blokir")) return;
+    const ok = await busy(btn, "Memblokir...", () => api("/api/ban", {method: "POST", body: JSON.stringify({user_id: item.dataset.user})}));
+    if (ok) announce(`${name} diblokir dari komentar.`);
+  }
+});
+
+$("sayForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
   const text = $("manualText").value.trim(); if (!text) return;
-  await api("/api/say", {method:"POST", body: JSON.stringify({text})}); $("manualText").value = "";
+  const ok = await busy($("sayBtn"), "Mengirim...", () => api("/api/say", {method: "POST", body: JSON.stringify({text})}));
+  if (ok) { $("manualText").value = ""; announce("Teks admin masuk antrean paling awal."); }
+});
+$("pauseBtn").onclick = () => {
+  const resume = ui.state === "paused";
+  busy($("pauseBtn"), resume ? "Melanjutkan..." : "Menjeda...", async () => {
+    await api(resume ? "/api/resume" : "/api/pause", {method: "POST"});
+    setState({state: resume ? "live" : "paused"});
+    return true;
+  });
 };
-$("pauseBtn").onclick = () => api("/api/pause", {method:"POST"});
-$("resumeBtn").onclick = () => api("/api/resume", {method:"POST"});
 $("stopBtn").onclick = async () => {
-  if (!confirm("Hentikan live SEKARANG? Sesi di Shopee akan diakhiri.")) return;
-  await api("/api/emergency-stop", {method:"POST", body: JSON.stringify({reason: "tombol stop darurat (admin)"})});
+  if (!await confirmAction("Hentikan live sekarang?",
+      "AI berhenti bicara dan sesi di Shopee diakhiri. Live tidak bisa dilanjutkan dari dashboard; sesi baru dimulai dari server.",
+      "Hentikan live")) return;
+  await busy($("stopBtn"), "Menghentikan...", async () => {
+    await api("/api/emergency-stop", {method: "POST", body: JSON.stringify({reason: "tombol stop darurat (admin)"})});
+    setState({state: "stopped", stop_reason: "dihentikan admin lewat tombol stop darurat"});
+    return true;
+  });
 };
-$("reportLink").onclick = async (e) => { e.preventDefault(); if (sessionId) showReport(sessionId); };
-$("closeReport").onclick = (e) => { e.preventDefault(); $("reportBox").classList.add("hidden"); };
 
-async function showReport(sid) {
-  const r = await api(`/api/report/${sid}`);
-  $("csvLink").href = `/api/report/${sid}.csv`;
+const fmtRp = (n) => n == null ? "-" : "Rp" + Math.round(n).toLocaleString("id-ID");
+const fmtPct = (n) => n == null ? "-" : (n * 100).toLocaleString("id-ID", {maximumFractionDigits: 1}) + "%";
+const fmtMs = (n) => n == null ? "-" : (n / 1000).toLocaleString("id-ID", {maximumFractionDigits: 1}) + " dtk";
+const fmtNum = (n) => n == null ? "-" : Number(n).toLocaleString("id-ID");
+const REPORT_COLS = [
+  ["hour", "Jam", (v) => v ? v.slice(11, 16) : "-"], ["gmv", "GMV", fmtRp], ["orders", "Pesanan", fmtNum],
+  ["viewers", "Penonton", fmtNum], ["conversion", "Konversi", fmtPct], ["comments", "Komentar", fmtNum],
+  ["questions", "Pertanyaan", fmtNum], ["answered", "Dijawab AI", fmtNum], ["escalated", "Ke admin", fmtNum],
+  ["missed", "Terlewat", fmtNum], ["ready_p90_ms", "Jawaban siap p90", fmtMs],
+  ["latency_p50_ms", "Mulai bicara p50", fmtMs], ["latency_p90_ms", "Mulai bicara p90", fmtMs],
+];
+$("reportBtn").onclick = () => busy($("reportBtn"), "Memuat...", async () => {
+  const st = $("rState");
+  st.className = "state-msg"; st.textContent = "Memuat laporan...";
+  let r;
+  try { r = await api(`/api/report/${ui.sessionId}`); }
+  catch (e) { st.className = "state-msg error"; st.textContent = "Gagal memuat laporan: " + e.message; return true; }
   const s = r.summary;
-  const cols = ["hour","gmv","orders","viewers","conversion","comments","questions","answered","escalated","missed","ready_p90_ms","latency_p50_ms","latency_p90_ms"];
-  $("report").innerHTML = `<p>Durasi ${s.duration_h} jam · GMV ${s.gmv} · GMV/jam ${s.gmv_per_hour} · pesanan ${s.orders} ·
-    tingkat jawab ${s.answer_rate ?? "-"} · jawaban siap p90 ${s.ready_p90_ms ?? "-"} ms · mulai diucapkan p90 ${s.latency_p90_ms ?? "-"} ms</p>
-    <table><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr>
-    ${r.hours.map(h => `<tr>${cols.map(c => `<td>${esc(c === "hour" ? h[c].slice(11,16) : (h[c] ?? "-"))}</td>`).join("")}</tr>`).join("")}</table>`;
-  $("reportBox").classList.remove("hidden");
-}
-
-async function loadInitial() {
-  const st = await api("/api/state"); setState(st);
-  if (st.state === "idle") return;
-  const cs = await api("/api/comments?limit=100"); $("comments").innerHTML = cs.map(commentHtml).join("");
-  const es = await api("/api/comments?status=escalated,skipped&limit=100"); $("escalated").innerHTML = es.map(escalatedHtml).join("");
-  const us = await api("/api/utterances?limit=100"); $("utterances").innerHTML = us.map(utterHtml).join("");
-}
+  const facts = [["Durasi", s.duration_h == null ? "-" : `${s.duration_h} jam`], ["GMV", fmtRp(s.gmv)],
+    ["GMV per jam", fmtRp(s.gmv_per_hour)], ["Pesanan", fmtNum(s.orders)], ["Pertanyaan dijawab", fmtPct(s.answer_rate)],
+    ["Jawaban siap (p90)", fmtMs(s.ready_p90_ms)], ["Mulai diucapkan (p90)", fmtMs(s.latency_p90_ms)]];
+  const table = el("table", {},
+    el("caption", {textContent: "Angka per jam. Waktu jawaban diukur dari komentar terbaca sampai jawaban siap atau mulai diucapkan."}),
+    el("thead", {}, el("tr", {}, REPORT_COLS.map(([, label]) => el("th", {scope: "col", textContent: label})))),
+    el("tbody", {}, r.hours.map((h) => el("tr", {}, REPORT_COLS.map(([k, , f], i) =>
+      el(i ? "td" : "th", {scope: i ? undefined : "row", textContent: f(h[k])}))))));
+  $("report").replaceChildren(
+    el("dl", {class: "summary"}, facts.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v})))),
+    r.hours.length ? el("div", {class: "table-wrap", tabIndex: 0, role: "region", "aria-label": "Tabel laporan per jam"}, table)
+      : el("p", {class: "hint", textContent: "Belum ada data per jam. Data muncul setelah metrik pertama tercatat."}));
+  st.dataset.loaded = "1";
+  st.textContent = `Dimuat pukul ${clock(nowIso())}. Pilih Muat laporan lagi untuk memperbarui.`;
+  return true;
+});
 
 function connect() {
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ui.ws = ws;
+  ws.onopen = () => { $("conn").textContent = "Tersambung"; };
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     switch (ev.type) {
-      case "comment": prepend("comments", commentHtml(ev)); break;
+      case "comment": prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
       case "comment_update": {
-        const el = document.querySelector(`#c${ev.id} .tag`); if (el) { el.className = "tag " + ev.status; el.textContent = ev.status; }
-        if (ev.status === "skipped") loadEscalated(); if (ev.status === "ignored") $("e" + ev.id)?.remove(); break; }
-      case "escalation": prepend("escalated", escalatedHtml({id: ev.id, username: ev.username, text: ev.text, note: ev.note, status: "escalated"})); break;
-      case "utterance": prepend("utterances", utterHtml(ev)); break;
-      case "status": setState({state: ev.state, is_test: ev.is_test, session_id: ev.session_id}); if (ev.reason) alert("Live berhenti: " + ev.reason); break;
-      case "metric": setState({state: "live", stats: ev.stats}); break;
-      case "focus": $("focus").textContent = "Produk: " + ev.name; break;
-      case "alert": console.warn(ev.text); break;
+        const s = document.querySelector(`#c${ev.id} [data-status]`);
+        if (s) { s.className = "st-" + ev.status; s.textContent = STATUS_LABEL[ev.status] || ev.status; }
+        if (ev.status === "skipped") loadQueue();
+        if (["ignored", "answered", "manual"].includes(ev.status)) { $("e" + ev.id)?.remove(); refreshEmpty("queue"); }
+        break;
+      }
+      case "escalation":
+        if (!$("e" + ev.id)) prepend("queue", queueItem({...ev, status: "escalated", received_at: nowIso()}));
+        announce(`Pertanyaan baru perlu dicek: ${ev.username}.`);
+        break;
+      case "utterance": prepend("utterances", utterItem({...ev, at: nowIso()})); break;
+      case "status": setState({state: ev.state, is_test: ev.is_test, session_id: ev.session_id, stop_reason: ev.reason}); break;
+      case "metric": setState({stats: ev.stats}); break;
+      case "focus": $("focus").textContent = ev.name; break;
+      case "alert": notify(ev.text, ev.level === "error" ? "error" : "info"); break;
     }
   };
-  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onclose = (e) => {
+    if (e.code === 4401) { showLogin(); return; }
+    $("conn").textContent = "Terputus dari server, menyambung ulang...";
+    setTimeout(connect, 2000);
+  };
 }
-async function loadEscalated() {
-  const es = await api("/api/comments?status=escalated,skipped&limit=100"); $("escalated").innerHTML = es.map(escalatedHtml).join("");
-}
-async function start() { showApp(); await loadInitial(); connect(); setInterval(async () => setState(await api("/api/state")), 5000); }
 
-api("/api/state").then(() => start()).catch(() => showLogin());
+async function start() {
+  showApp();
+  $("conn").textContent = "Menyambung...";
+  try { setState(await api("/api/state")); } catch (e) { if (e.status !== 401) notify(e.message); return; }
+  if (ui.state === "idle") await loadLists();
+  connect();
+  clearInterval(ui.poll);
+  ui.poll = setInterval(async () => { try { setState(await api("/api/state")); } catch {} }, 5000);
+}
+
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("loginErr").textContent = "";
+  const btn = $("loginBtn"); btn.disabled = true; btn.textContent = "Memeriksa...";
+  try {
+    const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password: $("pw").value})});
+    if (r.status === 401) throw new Error("Password salah. Coba lagi.");
+    if (!r.ok) throw new Error(`Login gagal (kode ${r.status}).`);
+    $("pw").value = "";
+    start();
+  } catch (err) {
+    $("loginErr").textContent = err instanceof TypeError ? "Server tidak bisa dihubungi." : err.message;
+    $("pw").select();
+  } finally { btn.disabled = false; btn.textContent = "Masuk"; }
+});
+$("logoutBtn").onclick = async () => { await fetch("/api/logout", {method: "POST"}).catch(() => {}); showLogin(); };
+
+const THEMES = ["auto", "light", "dark"];
+const THEME_LABEL = {auto: "otomatis", light: "terang", dark: "gelap"};
+function applyTheme(t) {
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  $("themeBtn").textContent = "Tema: " + THEME_LABEL[t];
+}
+let theme = localStorage.getItem("lh-theme") || "auto";
+applyTheme(theme);
+$("themeBtn").onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; localStorage.setItem("lh-theme", theme); applyTheme(theme); };
+
+fetch("/api/me").then((r) => r.json()).then((m) => m.logged_in ? start() : showLogin()).catch(() => showLogin());
 </script>
 </body>
 </html>

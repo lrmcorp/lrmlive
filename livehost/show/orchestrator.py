@@ -124,8 +124,6 @@ class Orchestrator:
         self._last_greet = 0.0
         self.stats = {"comments": 0, "answered": 0, "escalated": 0, "skipped": 0, "interrupted": 0}
 
-    # ------------------------------------------------------------------ siklus sesi
-
     async def start(self, title: str, cover_image_url: str = "", description: str = "Live dengan host AI") -> int:
         shop_id = self.s.shopee_shop_id or getattr(self.live, "shop_id", 0)
         ensure_avatar_binding(self.sm, self.s.avatar_id, shop_id)
@@ -172,7 +170,7 @@ class Orchestrator:
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def emergency_stop(self, reason: str = "tombol stop darurat") -> None:
-        """Hentikan bicara SEKARANG, akhiri sesi di Shopee. Tidak memutar rekaman pengganti."""
+        """Hentikan bicara seketika, akhiri sesi di Shopee. Tidak memutar rekaman pengganti."""
         if not self.running and self.stop_reason:
             return
         self.running = False
@@ -209,8 +207,6 @@ class Orchestrator:
         self.paused = False
         self.bus.publish({"type": "status", "state": "live"})
 
-    # ------------------------------------------------------------------ admin
-
     def say_manual(self, text: str, comment_id: int | None = None) -> None:
         """Ambil alih: admin mengetik, AI mengucapkan (prioritas tertinggi)."""
         if comment_id:
@@ -232,8 +228,6 @@ class Orchestrator:
 
     async def ban_user(self, user_id: str) -> None:
         await self.live.ban_user(self.shopee_session_id, int(user_id))
-
-    # ------------------------------------------------------------------ komentar
 
     @staticmethod
     def _dedupe_key(c: dict) -> str:
@@ -269,9 +263,9 @@ class Orchestrator:
                 tri = type(tri)("duplicate", 0)  # pertanyaan sama baru saja dijawab
             else:
                 self._recent_questions[norm] = self.clock()
+        # "seen": obrolan biasa, tidak perlu jawaban. Jangan "skipped": status itu masuk antrean admin.
         status = {"question": "queued", "greeting": "answered", "spam": "ignored", "abuse": "ignored",
-                  "duplicate": "duplicate"}.get(
-            tri.category, "skipped")
+                  "duplicate": "duplicate"}.get(tri.category, "seen")
         with self.sm() as s:
             row = Comment(session_id=self.session_id, dedupe_key=key, user_id=str(c.get("user_id", "")),
                           username=username, text=text, category=tri.category, status=status)
@@ -301,10 +295,11 @@ class Orchestrator:
             c.ready_ms = int((self.clock() - received) * 1000 / self.s.time_scale)
             if res.escalated:
                 c.status, c.admin_note = "escalated", res.admin_note
+            username, user_id = c.username, c.user_id
             s.commit()
         if res.escalated:
             self.stats["escalated"] += 1
-            self.bus.publish({"type": "escalation", "id": cid, "username": name, "text": text,
+            self.bus.publish({"type": "escalation", "id": cid, "username": username, "user_id": user_id, "text": text,
                               "note": res.admin_note, "draft": res.rejected_draft})
         self.bus.publish({"type": "reply_ready", "id": cid, "text": res.text, "llm_ms": res.latency_ms,
                           "escalated": res.escalated})
@@ -316,8 +311,6 @@ class Orchestrator:
         if self._current and not self._current.done() and self._current_kind in INTERRUPTIBLE:
             self.stats["interrupted"] += 1
             self._current.cancel()
-
-    # ------------------------------------------------------------------ alur utama
 
     async def _main_loop(self) -> None:
         while self.running:
@@ -447,8 +440,6 @@ class Orchestrator:
                 c.status = "skipped"
                 s.commit()
         self.bus.publish({"type": "comment_update", "id": comment_id, "status": "skipped"})
-
-    # ------------------------------------------------------------------ latar belakang
 
     async def _metrics_loop(self) -> None:
         while self.running:

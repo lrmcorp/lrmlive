@@ -39,9 +39,7 @@ def sign(partner_key: str, *parts: Any) -> str:
     return hmac.new(partner_key.encode(), base.encode(), hashlib.sha256).hexdigest()
 
 
-# ---------------------------------------------------------------- Token terenkripsi (aturan 7)
-
-
+# Token toko terenkripsi (aturan 7).
 @dataclass
 class ShopTokens:
     access_token: str
@@ -76,9 +74,6 @@ class TokenStore:
         tmp.replace(self.path)
 
 
-# ---------------------------------------------------------------- Klien
-
-
 class ShopeeClient:
     def __init__(
         self,
@@ -100,8 +95,6 @@ class ShopeeClient:
 
     async def aclose(self) -> None:
         await self.http.aclose()
-
-    # ---- auth ----
 
     def auth_url(self, redirect: str) -> str:
         path = "/api/v2/shop/auth_partner"
@@ -148,8 +141,6 @@ class ShopeeClient:
             t = await self.refresh()
         return t.access_token
 
-    # ---- panggilan API toko ----
-
     async def call(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
         token = await self._access_token()
         ts = int(time.time())
@@ -163,8 +154,6 @@ class ShopeeClient:
         if data.get("error"):
             raise ShopeeError(path, data.get("error", ""), data.get("message", ""))
         return data.get("response", data)
-
-    # ---- produk / promo / logistik (basis pengetahuan) ----
 
     async def get_item_list(self, offset: int = 0, page_size: int = 100) -> dict:
         return await self.call(
@@ -196,8 +185,6 @@ class ShopeeClient:
             "GET", "/api/v2/order/get_order_detail",
             {"order_sn_list": order_sns, "response_optional_fields": "total_amount,order_status"},
         )
-
-    # ---- livestream ----
 
     async def upload_image(self, path: Path) -> str:
         """Unggah cover; kembalikan URL gambar (wajib untuk create_session)."""

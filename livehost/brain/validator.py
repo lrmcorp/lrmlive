@@ -1,4 +1,4 @@
-"""Validator fakta deterministik (di luar LLM) — penjaga aturan wajib no. 1.
+"""Validator fakta deterministik (di luar LLM), penjaga aturan wajib no. 1.
 
 Setiap kalimat yang akan diucapkan dicek terhadap fakta KB:
   * angka / harga / persen harus muncul di fakta (atau di komentar penanya),

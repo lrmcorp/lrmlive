@@ -18,6 +18,7 @@ def test_end_to_end(settings, sm):
         live.inject("rina_21", "kak harganya berapa?")
         live.inject("joko", "bisa buat nyembuhin asam urat?")
         live.inject("lia", "halo kak")
+        live.inject("tono", "wkwk lucu kakaknya")
         await asyncio.sleep(1.5)
         orch.say_manual("Halo semua, ini pesan dari admin.")
         await asyncio.sleep(1.0)
@@ -32,6 +33,7 @@ def test_end_to_end(settings, sm):
     assert comments["rina_21"].status == "answered" and "rina" in comments["rina_21"].reply_text.lower()
     assert comments["rina_21"].latency_ms is not None
     assert comments["joko"].status == "escalated"
+    assert comments["tono"].status == "seen"  # obrolan tidak masuk antrean admin sebagai "terlewat"
     assert any(u.kind == "greet" and "lia" in u.text for u in utts), [(u.kind, u.text[:50]) for u in utts]
     assert any(u.kind == "manual" for u in utts)
     assert any(u.kind == "script" for u in utts)

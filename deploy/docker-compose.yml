@@ -1,7 +1,9 @@
 # Versi hemat di satu VPS/PC dengan GPU NVIDIA.
 # Rahasia dibaca dari file di deploy/secrets/ (TIDAK di-commit; lihat .gitignore).
 #
-#   1. cp deploy/.env.example deploy/.env  && sunting
+#   Otomatis: push ke main menjalankan .github/workflows/deploy.yml (lihat deploy/DEPLOY.md).
+#   Manual:
+#   1. buat deploy/.env (contoh isi di deploy/DEPLOY.md bagian 4)
 #   2. buat file rahasia (lihat deploy/README-secrets.md)
 #   3. docker compose -f deploy/docker-compose.yml up -d db relay livetalking
 #   4. docker compose -f deploy/docker-compose.yml run --rm app sync

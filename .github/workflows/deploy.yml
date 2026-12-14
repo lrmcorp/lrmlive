@@ -1,0 +1,113 @@
+# Deploy otomatis ke server setiap ada push ke main.
+# Rahasia diambil dari GitHub Secrets (environment "production"), dikirim lewat SSH
+# sebagai file di deploy/secrets/ (izin 600), dan tidak pernah masuk repo atau log.
+# Daftar secret dan cara menyiapkan server: deploy/DEPLOY.md
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - name: Cek secret wajib
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          for v in DEPLOY_HOST DEPLOY_USER DEPLOY_PATH DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then echo "::error::Secret belum diisi:$missing (lihat deploy/DEPLOY.md)"; exit 1; fi
+
+      - name: Siapkan kunci SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          printf 'Host target\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+            "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
+
+      - name: Ambil kode terbaru di server
+        run: ssh target "cd '$DEPLOY_PATH' && git fetch --quiet origin main && git checkout --quiet main && git merge --ff-only --quiet origin/main && git log --oneline -1"
+
+      # Nilai rahasia dikirim lewat stdin, bukan argumen perintah, supaya tidak terlihat di daftar proses server.
+      - name: Tulis rahasia ke server
+        env:
+          SHOPEE_PARTNER_KEY: ${{ secrets.SHOPEE_PARTNER_KEY }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          TIKTOK_APP_KEY: ${{ secrets.TIKTOK_APP_KEY }}
+          TIKTOK_APP_SECRET: ${{ secrets.TIKTOK_APP_SECRET }}
+          TIKTOK_SERVICE_ID: ${{ secrets.TIKTOK_SERVICE_ID }}
+        run: |
+          ssh target "umask 077 && mkdir -p '$DEPLOY_PATH/deploy/secrets'"
+          put() {  # put <nama-file> <isi>; dilewati kalau secret kosong
+            if [ -z "$2" ]; then echo "lewati $1 (secret kosong)"; return; fi
+            printf '%s' "$2" | ssh target "umask 077 && cat > '$DEPLOY_PATH/deploy/secrets/$1'"
+            echo "ditulis: deploy/secrets/$1"
+          }
+          put shopee_partner_key  "$SHOPEE_PARTNER_KEY"
+          put token_enc_key       "$TOKEN_ENC_KEY"
+          put admin_password_hash "$ADMIN_PASSWORD_HASH"
+          put session_secret      "$SESSION_SECRET"
+          put anthropic_api_key   "$ANTHROPIC_API_KEY"
+          put db_password         "$DB_PASSWORD"
+          put tiktok_app_key      "$TIKTOK_APP_KEY"
+          put tiktok_app_secret   "$TIKTOK_APP_SECRET"
+          put tiktok_service_id   "$TIKTOK_SERVICE_ID"
+
+      # Konfigurasi yang bukan rahasia (partner_id, shop_id, redirect URL, dll.) dari GitHub Variables.
+      - name: Tulis deploy/.env
+        env:
+          APP_ENV: ${{ vars.APP_ENV }}
+        run: printf '%s\n' "$APP_ENV" | ssh target "umask 077 && cat > '$DEPLOY_PATH/deploy/.env'"
+
+      - name: Bangun ulang dan jalankan aplikasi
+        run: ssh target "cd '$DEPLOY_PATH' && docker compose -f deploy/docker-compose.yml up -d --build app"
+
+      - name: Cek dashboard hidup
+        run: |
+          for i in $(seq 1 20); do
+            if ssh target "curl -fsS http://127.0.0.1:8080/api/me" >/dev/null; then echo "dashboard OK"; exit 0; fi
+            sleep 6
+          done
+          ssh target "cd '$DEPLOY_PATH' && docker compose -f deploy/docker-compose.yml logs --tail 50 app"
+          exit 1
+
+      - name: Hapus kunci SSH dari runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

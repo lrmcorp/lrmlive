@@ -1,5 +1,7 @@
 # Rahasia (aturan 7)
 
+Cara utama: deploy otomatis dengan GitHub Secrets, lihat [DEPLOY.md](DEPLOY.md). Langkah manual di bawah untuk server tanpa GitHub Actions.
+
 Semua rahasia disimpan sebagai file di `deploy/secrets/` di server, **tidak pernah di-commit**
 (folder ini ada di `.gitignore`). Izin file: `chmod 600`.
 

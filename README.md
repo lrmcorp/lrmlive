@@ -1,8 +1,8 @@
-# hrghrd
+# lrmlive
 
-HR Group HRD App
+AI Host Live 24 Jam (pilot Shopee). Kode utama di `livehost/`.
 
-## AI Host Live 24 Jam (pilot Shopee): `livehost/`
+## Ringkasan
 
 Otak dan penghubung untuk host AI live jualan: basis pengetahuan produk, mesin naskah,
 mesin balas komentar, pengatur alur, compositor dengan label AI, dashboard admin, dan laporan.

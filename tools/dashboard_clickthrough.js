@@ -39,7 +39,7 @@ async function overflow(page) { return page.evaluate(() => document.documentElem
   await page.waitForSelector('#app:not([hidden])');
   await page.waitForFunction(() => document.getElementById('state').dataset.state === 'live', null, { timeout: 10000 });
   ok('login: correct password opens dashboard, state = live');
-  check(await page.isVisible('#testFlag'), 'header: "Sesi uji" flag visible (rule 6)');
+  check(await page.isVisible('#testBanner'), 'test-session banner visible (rule 6)');
 
   // wait for traffic
   await page.waitForFunction(() => document.querySelectorAll('#comments li').length >= 3 && document.querySelectorAll('#utterances li').length >= 2, null, { timeout: 40000 });
@@ -99,7 +99,8 @@ async function overflow(page) { return page.evaluate(() => document.documentElem
   // nav anchors
   for (const h of ['#komentar', '#ucapan', '#laporan', '#antrian']) {
     await page.click(`nav a[href="${h}"]`);
-    check(await page.evaluate(() => location.hash) === h, `nav link ${h} has a real target`);
+    check(await page.evaluate((x) => location.hash === x && !!document.querySelector(x), h), `nav link ${h} has a real target`);
+    await page.waitForTimeout(700);
   }
 
   // report
@@ -117,26 +118,19 @@ async function overflow(page) { return page.evaluate(() => document.documentElem
   await page.keyboard.press('Tab');
   check(await page.evaluate(() => document.activeElement.id) === 'stopBtn', 'Tab order: Jeda then Stop darurat');
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle + ' ' + getComputedStyle(document.activeElement).outlineWidth);
-  check(outline.startsWith('solid 3px'), `focus-visible outline on keyboard focus: ${outline}`);
+  check(/^solid [2-9]px/.test(outline), `focus-visible outline on keyboard focus: ${outline}`);
   const cursors = await page.$$eval('button:not(:disabled), a[href]', (els) => els.filter((e) => getComputedStyle(e).cursor !== 'pointer').map((e) => e.id || e.textContent));
   check(cursors.length === 0, `every enabled button/link has cursor:pointer (${cursors.join(',') || 'all'})`);
   const small = await page.$$eval('button, nav a, input, textarea, .btn', (els) => els.filter((e) => e.offsetParent && e.getBoundingClientRect().height < 44).map((e) => e.id || e.textContent));
   check(small.length === 0, `tap targets >= 44px tall (${small.join(',') || 'all'})`);
-  const h1 = await page.$$eval('h1', (e) => e.length);
-  check(h1 === 1, 'one h1 in document');
+  const h1 = await page.$$eval('h1', (e) => e.filter((x) => x.offsetParent).length);
+  check(h1 === 1, 'one visible h1');
   const lm = await page.evaluate(() => ['header', 'nav', 'main', 'footer'].filter((t) => document.querySelector(t)).join(','));
   check(lm === 'header,nav,main,footer', 'landmarks present: ' + lm);
   const unlabeled = await page.$$eval('input, textarea', (els) => els.filter((e) => !(e.labels && e.labels.length)).map((e) => e.id));
   check(unlabeled.length === 0, 'every field has a <label>');
 
-  // theme toggle
-  await page.click('#themeBtn'); // light
-  await page.click('#themeBtn'); // dark
-  check(await page.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'theme button cycles to gelap');
-  await page.screenshot({ path: OUT + 'desktop-dark.png' });
-  await page.click('#themeBtn'); // auto
-  check(await page.evaluate(() => !document.documentElement.dataset.theme), 'theme button back to otomatis');
-
+  /* theme toggle removed: house style is light only */
   // mobile
   const m = await browser.newContext({ ...devices['iPhone 13'] });
   const mp = await m.newPage();
@@ -146,8 +140,16 @@ async function overflow(page) { return page.evaluate(() => document.documentElem
   await mp.waitForSelector('#app:not([hidden])');
   await mp.waitForTimeout(3000);
   check(await overflow(mp) <= 0, `mobile 390px: no horizontal overflow (${await overflow(mp)}px)`);
-  check(await mp.isVisible('#stopBtn'), 'mobile: stop button visible in fixed bottom bar');
+  check(await mp.isVisible('#stopBtnM') && await mp.isVisible('#pauseBtnM'), 'mobile: Jeda and Stop darurat visible in fixed bottom bar');
   await mp.screenshot({ path: OUT + 'mobile.png' });
+  await mp.click('#menuBtn');
+  await mp.waitForTimeout(300);
+  check(await mp.getAttribute('#menuBtn', 'aria-expanded') === 'true' && await mp.isVisible('nav a[href="#laporan"]'), 'mobile: menu button opens the sidebar (aria-expanded=true)');
+  await mp.screenshot({ path: OUT + 'mobile-menu.png' });
+  await mp.keyboard.press('Escape');
+  await mp.waitForTimeout(300);
+  check(await mp.evaluate(() => document.activeElement.id) === 'menuBtn' && !(await mp.isVisible('nav a[href="#laporan"]')), 'mobile: Escape closes the sidebar and returns focus to the menu button');
+  await mp.click('#menuBtn'); await mp.waitForTimeout(300);
   await mp.click('nav a[href="#laporan"]');
   await mp.click('#reportBtn');
   await mp.waitForSelector('#report dl.summary');

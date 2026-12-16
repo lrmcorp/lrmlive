@@ -8,19 +8,30 @@ Arah desain: gaya internal aplikasi LRM, sama dengan LRMsmm (lrmsosmed.playgo.id
 |---|---|---|
 | Huruf | Plus Jakarta Sans 400/500/600/700/800 | Semua teks |
 | Netral | slate-50 sampai slate-900 (Tailwind) | Latar, garis, teks |
-| Utama | emerald-700 `#047857`, hover emerald-800 | Tombol utama, nav aktif, ikon kartu |
-| Status | amber (perlu dicek), rose (bahaya, terlewat), sky (info) | Chip, banner, ikon statistik |
+| Utama | emerald-700 `#047857`, hover emerald-800 | Tombol utama, nav aktif, filter terpilih |
+| Status | amber (perlu dicek), rose (bahaya, terlewat), sky (info) | Chip, banner, angka yang perlu perhatian |
 | Label AI | merah | Blok "AI" dan tombol Stop darurat, sama dengan label di video |
 | Radius | 6 / 8 / 12 / 16 px | Chip kecil / tombol / isian / kartu |
 | Bayangan | `0 1px 2px rgb(0 0 0 / .05)` | Kartu dan header |
-| Ikon | Heroicons v1 outline, garis 2 px | Nav, kartu, banner |
+| Ikon | Heroicons v1 outline, garis 2 px | Nav, tombol, banner (judul kartu dan kotak angka tanpa ikon) |
 
 ## Kerangka
 
-- Sidebar putih: logo, grup nav "Live" dan "Laporan", kartu pengguna dan tombol Keluar di bawah.
-- Header putih lengket 4 rem: breadcrumb, jam WIB, chip status live, Jeda, Stop darurat.
-- Isi: tanggal, judul halaman, banner, 4 kartu statistik, lalu papan dua kolom (antrean admin lebih lebar).
-- Di bawah 1024 px sidebar jadi menu geser. Di bawah 640 px Jeda dan Stop darurat pindah ke bilah bawah tetap.
+Empat halaman, dipilih lewat alamat (`#live`, `#pesanan`, `#laporan`, `#akun`) supaya tombol Kembali dan tautan langsung jalan:
+
+| Halaman | Isi |
+|---|---|
+| Pantau live | 4 angka, antrean admin (kolom kiri yang lebih lebar), ambil alih suara, komentar masuk, log ucapan AI |
+| Pesanan Shopee | status toko, filter status berupa tombol, cari, daftar pesanan |
+| Laporan | ringkasan sesi dan tabel per jam, unduh CSV |
+| Akun | akun sendiri (ganti password, keluar); untuk pemilik juga daftar pengguna dan aktivitas admin |
+
+Tiga keadaan tata letak:
+
+- **1024 px ke atas:** sidebar putih (logo, 4 menu dengan angka antrean dan pesanan perlu dikirim, kartu pengguna, Keluar). Header lengket: judul halaman, jam WIB, status live, Jeda, Stop darurat.
+- **640 sampai 1023 px:** sidebar hilang, 4 tab di bawah layar. Jeda dan Stop tetap di header.
+- **Di bawah 640 px:** header hanya logo dan status; Jeda dan Stop jadi baris penuh di bawahnya selama live berjalan. Angka live jadi baris ringkas, daftar tidak bergulir di dalam kartu, tabel pesanan jadi kartu label-nilai, filter status bergeser ke samping.
+- **Teks sistem diperbesar di layar sempit:** header tidak menempel, tombol Jeda dan Stop bertumpuk, label pesanan di atas nilainya.
 
 ## Penyimpangan dari gaya internal, demi keterbacaan
 

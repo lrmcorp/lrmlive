@@ -178,6 +178,31 @@ class SessionMetric(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class AdminUser(Base):
+    """Akun dashboard. Peran "pemilik" mengelola akun dan menghubungkan toko; "admin" menjaga live."""
+    __tablename__ = "admin_user"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
+    role: Mapped[str] = mapped_column(String(16), default="admin")
+    password_hash: Mapped[str] = mapped_column(String(200))
+    # Naik setiap password diganti atau direset, supaya login lama akun itu tidak berlaku lagi.
+    pw_version: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditLog(Base):
+    """Siapa melakukan apa dari dashboard: ambil alih suara, blokir, stop, dan perubahan akun."""
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    username: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
 def make_engine(url: str):
     kwargs = {}
     if url.startswith("sqlite"):

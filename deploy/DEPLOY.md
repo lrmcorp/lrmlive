@@ -28,10 +28,22 @@ Skrip ini (`deploy/install.sh`, lalu `deploy/server-deploy.sh`):
 7. menampilkan alamat dan **password admin awal** di akhir laporan.
 
 Password admin awal tersimpan di `/home/ubuntu/lrmlive/deploy/secrets/admin_password_initial`. Hanya user `ubuntu` yang bisa membacanya.
-Ganti password lewat dashboard: tombol **Ganti password** di bawah menu samping. Password baru tersimpan di volume data
-dan berlaku setelah restart; login di perangkat lain otomatis keluar. Lupa password: hapus password dashboard, lalu
-password awal di atas berlaku lagi:
-`cd ~/lrmlive && sudo docker compose -f deploy/docker-compose.yml exec app rm data/secrets/admin_password_hash && sudo docker compose -f deploy/docker-compose.yml restart app`.
+Login pertama: nama pengguna **admin** dengan password itu. Akun ini berperan **Pemilik**.
+
+Akun dashboard:
+
+- **Pemilik** menambah akun admin piket di menu **Akun**, memberi peran, menonaktifkan akun, dan mereset password.
+  Hanya pemilik yang bisa menghubungkan toko Shopee dan melihat log aktivitas admin.
+- **Admin piket** menjaga live: menjawab antrean, ambil alih suara, blokir, jeda, stop darurat, melihat pesanan dan laporan.
+- Setiap orang mengganti passwordnya sendiri lewat **Akun**, lalu **Ganti password**. Login akun itu di perangkat lain otomatis keluar.
+- Semua akun dan password tersimpan di database (password dalam bentuk hash scrypt). Server yang sebelumnya sudah mengganti
+  password lewat dashboard memakai password terakhir itu untuk akun `admin`.
+
+Lupa password dan tidak ada pemilik lain yang bisa mereset: jalankan di OrcaTerm, lalu ketik password baru dua kali.
+```
+cd ~/lrmlive && sudo docker compose -f deploy/docker-compose.yml exec app sh -c 'PGPASSWORD=$(cat /run/secrets/db_password) python -m livehost.main reset-password admin'
+```
+Ganti `admin` dengan nama pengguna lain kalau perlu. Perintah ini juga mengaktifkan lagi akun yang dinonaktifkan.
 Skrip aman dijalankan ulang.
 
 Setelah ini tidak perlu SSH lagi: merge ke `main` sudah cukup untuk deploy.
@@ -99,7 +111,7 @@ tanpa secret itu langkah deploy dilewati, test tetap jalan.
 | `VPS_SSH_KEY` | kunci privat SSH untuk `ubuntu@43.152.240.47` |
 | `CLAUDE_API_KEY` | API key Claude |
 | `SHOPEE_PARTNER_KEY` | partner_key Shopee (Test Key dulu, Live Key setelah Go Live) |
-| `LRMLIVE_ADMIN_PASSWORD_HASH` | opsional, hasil `python -m livehost.main hash-password`, untuk mengganti password admin |
+| `LRMLIVE_ADMIN_PASSWORD_HASH` | opsional, hasil `python -m livehost.main hash-password`, hanya dipakai untuk akun `admin` di database yang masih kosong |
 | `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, `TIKTOK_SERVICE_ID` | belum dipakai kode; disiapkan untuk modul integrasi |
 
 Variable `LRMLIVE_APP_ENV` (isi seperti langkah 3) menimpa `deploy/.env`. Variable `VPS_DEPLOY_ENABLED=false` menahan deploy.

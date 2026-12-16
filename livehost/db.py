@@ -16,6 +16,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -134,11 +136,38 @@ class Utterance(Base):
 
 
 class Order(Base):
+    """Pesanan Shopee. Data pembeli disimpan seminimal mungkin: hanya username, tanpa alamat atau telepon."""
+
     __tablename__ = "order_rec"
     order_sn: Mapped[str] = mapped_column(String(64), primary_key=True)
     create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     total_amount: Mapped[float] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(40), default="")
+    # Kolom di bawah ditambahkan belakangan; semuanya nullable supaya bisa ditambah ke tabel lama (lihat make_engine).
+    update_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pay_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ship_by_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    cod: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    buyer_username: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    shipping_carrier: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    package_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tracking_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    items: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PushEvent(Base):
+    """Notifikasi push dari Shopee yang lolos cek tanda tangan."""
+
+    __tablename__ = "push_event"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[int] = mapped_column(Integer)
+    shop_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SessionMetric(Base):
@@ -155,7 +184,24 @@ def make_engine(url: str):
         kwargs["connect_args"] = {"check_same_thread": False}
     engine = create_engine(url, **kwargs)
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
     return engine
+
+
+def add_missing_columns(engine) -> None:
+    """create_all tidak menambah kolom ke tabel yang sudah ada. Kolom nullable yang belum ada ditambahkan di sini,
+    supaya database yang sudah jalan di server tidak perlu dibuat ulang."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have or not col.nullable:
+                    continue
+                ddl = col.type.compile(engine.dialect)
+                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'))
 
 
 def make_sessionmaker(url: str):

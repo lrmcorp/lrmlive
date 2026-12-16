@@ -61,7 +61,10 @@ if ! serves_domain < "$src"; then
   printf '\n# lrmlive (Host AI Live), deployed separately from lrmcorp/lrmlive onto the lnint-edge network.\n%s\n' "$BLOCK" >> "$src"
   echo "Blok $DOMAIN ditambahkan ke $src (cadangan ada di sebelahnya)."
 fi
-if docker exec "$CADDY" cat /etc/caddy/Caddyfile 2>/dev/null | serves_domain; then
+# Yang dicek adalah konfigurasi yang sedang dipakai Caddy (admin API), bukan isi file: file yang ditambah di tempat
+# langsung terlihat di dalam container, padahal Caddy belum memuatnya.
+loaded() { docker exec "$CADDY" wget -qO- http://localhost:2019/config/apps/http/servers 2>/dev/null | grep -qF "\"$DOMAIN\""; }
+if loaded; then
   ok "Caddy sudah melayani $DOMAIN"
 else
   envs=()
@@ -71,8 +74,8 @@ else
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>/tmp/lrmlive-caddy-check.txt \
     || { cat /tmp/lrmlive-caddy-check.txt >&2; fail "Caddyfile tidak valid; Caddy TIDAK di-restart"; }
   docker restart "$CADDY" >/dev/null || fail "Caddy gagal restart"
-  sleep 5
-  docker exec "$CADDY" cat /etc/caddy/Caddyfile | serves_domain || fail "Caddy sudah restart tapi blok $DOMAIN belum terbaca"
+  for _ in 1 2 3 4 5 6; do sleep 5; loaded && break; done
+  loaded || fail "Caddy sudah restart tapi situs $DOMAIN belum termuat"
   ok "Caddy restart dengan situs $DOMAIN dan $FALLBACK"
 fi
 

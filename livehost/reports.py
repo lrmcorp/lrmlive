@@ -21,6 +21,8 @@ from .db import Comment, LiveSession, Order, SessionMetric, Utterance, as_utc
 
 async def sync_orders(sm, client, start: datetime, end: datetime) -> int:
     """Tarik pesanan dari Shopee untuk rentang waktu (maks 15 hari per panggilan Shopee)."""
+    from .shopee.orders import upsert_orders
+
     n = 0
     cursor = ""
     while True:
@@ -28,12 +30,7 @@ async def sync_orders(sm, client, start: datetime, end: datetime) -> int:
         sns = [o["order_sn"] for o in resp.get("order_list", [])]
         for i in range(0, len(sns), 50):
             det = await client.get_order_detail(sns[i : i + 50])
-            with sm() as s:
-                for o in det.get("order_list", []):
-                    s.merge(Order(order_sn=o["order_sn"], create_time=datetime.fromtimestamp(o["create_time"], timezone.utc),
-                                  total_amount=float(o.get("total_amount", 0)), status=o.get("order_status", "")))
-                    n += 1
-                s.commit()
+            n += len(upsert_orders(sm, det.get("order_list", [])))
         if not resp.get("more"):
             break
         cursor = resp.get("next_cursor", "")

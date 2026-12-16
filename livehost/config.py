@@ -52,7 +52,11 @@ class Settings:
     shopee_base_url: str = field(
         default_factory=lambda: _env("SHOPEE_BASE_URL", "https://partner.shopeemobile.com")
     )
-    shopee_redirect_url: str = field(default_factory=lambda: _env("SHOPEE_REDIRECT_URL", "https://example.com/callback"))
+    # Alamat publik dashboard. Callback otorisasi dan push Shopee diturunkan dari sini kecuali diisi sendiri.
+    public_base_url: str = field(default_factory=lambda: _env("PUBLIC_BASE_URL", "https://live.hasseedev.com").rstrip("/"))
+    shopee_redirect_url: str = field(default_factory=lambda: _env("SHOPEE_REDIRECT_URL", "") or "")
+    shopee_push_url: str = field(default_factory=lambda: _env("SHOPEE_PUSH_URL", "") or "")
+    order_sync_interval: int = field(default_factory=lambda: _int("ORDER_SYNC_INTERVAL", 300))
     comment_poll_interval: float = field(default_factory=lambda: _float("COMMENT_POLL_INTERVAL", 1.0))
 
     # Aturan 6: jangan tayang di toko utama sebelum izin live AI keluar.
@@ -121,6 +125,8 @@ class Settings:
 
 def load_settings() -> Settings:
     s = Settings()
+    s.shopee_redirect_url = s.shopee_redirect_url or f"{s.public_base_url}/shopee/callback"
+    s.shopee_push_url = s.shopee_push_url or f"{s.public_base_url}/shopee/push"
     s.data_dir.mkdir(parents=True, exist_ok=True)
     if s.kb_sync_interval > 900:
         raise ValueError("KB_SYNC_INTERVAL tidak boleh lebih dari 900 detik (brief: minimal tiap 15 menit)")

@@ -148,6 +148,26 @@ async def cmd_run(args) -> None:
         await client.aclose()
 
 
+async def cmd_serve(args) -> None:
+    """Mode siaga untuk server: dashboard dan sinkron KB jalan, live belum dimulai."""
+    s = load_settings()
+    sm = make_sessionmaker(s.database_url)
+    client = make_shopee(s) if s.shopee_partner_id else None
+    kb_job = KbSyncJob(sm, s, client)
+    orch, bus = build(s, sm, client, make_llm(s), NullTTS(), NullAvatar(), None, kb_job)
+    tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
+    if client:
+        tasks.append(asyncio.create_task(kb_job.run_forever()))
+    else:
+        log.warning("SHOPEE_PARTNER_ID kosong: sinkron KB tidak jalan. Isi di APP_ENV lalu deploy ulang.")
+    log.info("Mode siaga: dashboard aktif, live belum dimulai.")
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        if client:
+            await client.aclose()
+
+
 async def cmd_sync(args) -> None:
     s = load_settings()
     sm = make_sessionmaker(s.database_url)
@@ -206,6 +226,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("-v", "--verbose", action="store_true")
     r = sub.add_parser("run", help="live sungguhan")
     r.add_argument("--title", required=True)
+    sub.add_parser("serve", help="mode siaga: dashboard tanpa memulai live")
     sub.add_parser("sync")
     st = sub.add_parser("style-guide")
     st.add_argument("files", nargs="+")
@@ -238,7 +259,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "add-human-session":
         cmd_add_human(args)
     else:
-        fn = {"demo": cmd_demo, "run": cmd_run, "sync": cmd_sync, "style-guide": cmd_style,
+        fn = {"demo": cmd_demo, "run": cmd_run, "serve": cmd_serve, "sync": cmd_sync, "style-guide": cmd_style,
               "shopee-auth-url": cmd_auth_url, "shopee-auth": cmd_auth}[args.cmd]
         try:
             asyncio.run(fn(args))

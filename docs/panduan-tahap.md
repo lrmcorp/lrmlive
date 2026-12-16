@@ -35,7 +35,7 @@ Keluaran: rekomendasi (lanjut versi hemat, atau ganti suara/avatar ke berbayar).
 ## Tahap 2: Basis pengetahuan + balas komentar di akun percobaan
 
 1. [Anda]** Pastikan modul livestream aktif di aplikasi Shopee Open Platform Anda (`v2.livestream.*`).
-2. Rahasia: ikuti `deploy/README-secrets.md`.
+2. Rahasia dan deploy: ikuti `deploy/DEPLOY.md`.
 3. Otorisasi toko percobaan:
    ```bash
    python -m livehost.main shopee-auth-url       # buka URL, login toko percobaan

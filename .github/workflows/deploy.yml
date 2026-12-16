@@ -1,8 +1,8 @@
-# Deploy otomatis ke server setiap ada push ke main.
-# Rahasia diambil dari GitHub Secrets (environment "production"), dikirim lewat SSH
-# sebagai file di deploy/secrets/ (izin 600), dan tidak pernah masuk repo atau log.
-# Daftar secret dan cara menyiapkan server: deploy/DEPLOY.md
-name: Deploy
+# Deploy otomatis ke VPS bersama (Tencent Lighthouse 43.152.240.47), dengan pola yang sama
+# seperti ARAH (lrmcorp/fuzzy-potato) dan LRMagent (lrmcorp/lrmagents).
+# Rahasia diambil dari GitHub Secrets, dikirim lewat SSH (stdin) ke ~/lrmlive/deploy/secrets/
+# dengan izin 600, dan tidak pernah masuk repo atau log. Panduan: deploy/DEPLOY.md
+name: Deploy lrmlive to the VPS
 
 on:
   push:
@@ -13,101 +13,127 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-production
+  group: lrmlive-vps
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: '3.12'
+          cache: pip
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: Compose file parses
+        run: |
+          mkdir -p deploy/secrets && touch deploy/.env
+          for f in shopee_partner_key token_enc_key admin_password_hash session_secret anthropic_api_key db_password; do touch "deploy/secrets/$f"; done
+          docker network create lnint-edge >/dev/null
+          docker compose -f deploy/docker-compose.yml config --quiet
 
   deploy:
-    needs: test
-    runs-on: ubuntu-latest
+    needs: validate
+    if: ${{ vars.VPS_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     environment: production
     env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      VPS: ubuntu@43.152.240.47
+      LRMLIVE_DOMAIN: ${{ vars.LRMLIVE_DOMAIN || 'live.hasseedev.com' }}
     steps:
-      - name: Cek secret wajib
+      - uses: actions/checkout@v5
+      - name: Prepare pinned SSH identity
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
-          missing=""
-          for v in DEPLOY_HOST DEPLOY_USER DEPLOY_PATH DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
-            [ -n "${!v}" ] || missing="$missing $v"
-          done
-          if [ -n "$missing" ]; then echo "::error::Secret belum diisi:$missing (lihat deploy/DEPLOY.md)"; exit 1; fi
+          test -n "$VPS_SSH_KEY" || { echo "::error::Secret VPS_SSH_KEY belum diisi (lihat deploy/DEPLOY.md)"; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/lrmlive_vps"
+          cp deploy/known_hosts "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/lrmlive_vps" "$HOME/.ssh/known_hosts"
+          ssh-keygen -F 43.152.240.47 -f "$HOME/.ssh/known_hosts" >/dev/null
+          echo "SSH=ssh -i $HOME/.ssh/lrmlive_vps -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
 
-      - name: Siapkan kunci SSH
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: Upload exact commit
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
-          printf 'Host target\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
-            "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
+          printf '%s\n' "$GITHUB_SHA" > .deploy-revision
+          $SSH "$VPS" 'mkdir -p ~/lrmlive'
+          rsync -az --delete -e "$SSH" \
+            --exclude='.git/' --exclude='.venv/' --exclude='data/' --exclude='tests/' --exclude='docs/' \
+            --exclude='anti-slop/' --exclude='shots/' --exclude='.env*' \
+            --exclude='deploy/.env' --exclude='deploy/secrets/' \
+            ./ "$VPS":~/lrmlive/
 
-      - name: Ambil kode terbaru di server
-        run: ssh target "cd '$DEPLOY_PATH' && git fetch --quiet origin main && git checkout --quiet main && git merge --ff-only --quiet origin/main && git log --oneline -1"
-
-      # Nilai rahasia dikirim lewat stdin, bukan argumen perintah, supaya tidak terlihat di daftar proses server.
-      - name: Tulis rahasia ke server
+      # Setiap nilai dikirim lewat stdin, bukan argumen perintah, supaya tidak terlihat di daftar proses server.
+      # Secret yang kosong dilewati: file lama di server tetap dipakai.
+      - name: Write secrets on the server
         env:
           SHOPEE_PARTNER_KEY: ${{ secrets.SHOPEE_PARTNER_KEY }}
-          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
-          ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          TOKEN_ENC_KEY: ${{ secrets.LRMLIVE_TOKEN_ENC_KEY }}
+          ADMIN_PASSWORD_HASH: ${{ secrets.LRMLIVE_ADMIN_PASSWORD_HASH }}
+          SESSION_SECRET: ${{ secrets.LRMLIVE_SESSION_SECRET }}
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+          DB_PASSWORD: ${{ secrets.LRMLIVE_DB_PASSWORD }}
           TIKTOK_APP_KEY: ${{ secrets.TIKTOK_APP_KEY }}
           TIKTOK_APP_SECRET: ${{ secrets.TIKTOK_APP_SECRET }}
           TIKTOK_SERVICE_ID: ${{ secrets.TIKTOK_SERVICE_ID }}
         run: |
-          ssh target "umask 077 && mkdir -p '$DEPLOY_PATH/deploy/secrets'"
-          put() {  # put <nama-file> <isi>; dilewati kalau secret kosong
+          $SSH "$VPS" 'umask 077 && mkdir -p ~/lrmlive/deploy/secrets && chmod 700 ~/lrmlive/deploy/secrets'
+          put() {
             if [ -z "$2" ]; then echo "lewati $1 (secret kosong)"; return; fi
-            printf '%s' "$2" | ssh target "umask 077 && cat > '$DEPLOY_PATH/deploy/secrets/$1'"
+            printf '%s' "$2" | $SSH "$VPS" "umask 077 && cat > ~/lrmlive/deploy/secrets/$1"
             echo "ditulis: deploy/secrets/$1"
           }
           put shopee_partner_key  "$SHOPEE_PARTNER_KEY"
           put token_enc_key       "$TOKEN_ENC_KEY"
           put admin_password_hash "$ADMIN_PASSWORD_HASH"
           put session_secret      "$SESSION_SECRET"
-          put anthropic_api_key   "$ANTHROPIC_API_KEY"
+          put anthropic_api_key   "$CLAUDE_API_KEY"
           put db_password         "$DB_PASSWORD"
           put tiktok_app_key      "$TIKTOK_APP_KEY"
           put tiktok_app_secret   "$TIKTOK_APP_SECRET"
           put tiktok_service_id   "$TIKTOK_SERVICE_ID"
+          # Compose menolak jalan kalau file secret yang dirujuk tidak ada. Yang wajib dicek di sini.
+          $SSH "$VPS" 'cd ~/lrmlive/deploy/secrets && missing="" \
+            && for f in token_enc_key admin_password_hash session_secret db_password; do test -s "$f" || missing="$missing $f"; done \
+            && touch shopee_partner_key anthropic_api_key \
+            && if [ -n "$missing" ]; then echo "Secret wajib belum ada di server:$missing"; exit 1; fi'
 
       # Konfigurasi yang bukan rahasia (partner_id, shop_id, redirect URL, dll.) dari GitHub Variables.
-      - name: Tulis deploy/.env
+      - name: Write deploy/.env
         env:
-          APP_ENV: ${{ vars.APP_ENV }}
-        run: printf '%s\n' "$APP_ENV" | ssh target "umask 077 && cat > '$DEPLOY_PATH/deploy/.env'"
+          APP_ENV: ${{ vars.LRMLIVE_APP_ENV }}
+        run: printf '%s\n' "$APP_ENV" | $SSH "$VPS" 'umask 077 && cat > ~/lrmlive/deploy/.env'
 
-      - name: Bangun ulang dan jalankan aplikasi
-        run: ssh target "cd '$DEPLOY_PATH' && docker compose -f deploy/docker-compose.yml up -d --build app"
-
-      - name: Cek dashboard hidup
+      - name: Build, start and verify on the server
         run: |
-          for i in $(seq 1 20); do
-            if ssh target "curl -fsS http://127.0.0.1:8080/api/me" >/dev/null; then echo "dashboard OK"; exit 0; fi
-            sleep 6
-          done
-          ssh target "cd '$DEPLOY_PATH' && docker compose -f deploy/docker-compose.yml logs --tail 50 app"
-          exit 1
+          $SSH "$VPS" "
+            set -e
+            cd ~/lrmlive
+            test \"\$(cat .deploy-revision)\" = '$GITHUB_SHA'
+            sudo -n docker network inspect lnint-edge >/dev/null 2>&1 || sudo -n docker network create lnint-edge
+            sudo -n docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
+            state=starting
+            for i in \$(seq 1 40); do
+              state=\$(sudo -n docker inspect --format '{{.State.Health.Status}}' \$(sudo -n docker compose -f deploy/docker-compose.yml ps -q app))
+              [ \"\$state\" = healthy ] && break
+              sleep 3
+            done
+            echo \"container health: \$state\"
+            [ \"\$state\" = healthy ] || { sudo -n docker compose -f deploy/docker-compose.yml logs --tail 60 app; exit 1; }
+            sudo -n docker image prune -f >/dev/null"
 
-      - name: Hapus kunci SSH dari runner
+      # Gagal sampai lrmcorp/ln men-deploy situs Caddy untuk domain ini dan DNS-nya sudah mengarah ke VPS.
+      # Container-nya sendiri sudah dicek sehat di langkah sebelumnya.
+      - name: Verify public HTTPS
+        run: |
+          curl -fsS --connect-timeout 5 --max-time 12 --retry 8 --retry-delay 5 --retry-all-errors \
+            "https://$LRMLIVE_DOMAIN/api/me" | grep -q '"logged_in"'
+
+      - name: Remove SSH key from runner
         if: always()
-        run: rm -f ~/.ssh/deploy_key
+        run: rm -f "$HOME/.ssh/lrmlive_vps"

@@ -1,0 +1,88 @@
+# lrmlive di VPS bersama (Tencent Lighthouse 43.152.240.47), sama seperti ARAH dan LRMagent.
+# Caddy dari lrmcorp/ln melayani live.hasseedev.com dan meneruskannya ke lrmlive:8080
+# lewat jaringan Docker lnint-edge. Tidak ada port yang dibuka ke publik.
+#
+#   Otomatis: push ke main menjalankan .github/workflows/deploy.yml (lihat deploy/DEPLOY.md).
+#   Rahasia dibaca dari file di deploy/secrets/ (TIDAK di-commit; lihat .gitignore).
+#   Avatar dan relay video butuh GPU: jalankan dengan --profile avatar di server yang punya GPU.
+
+name: lrmlive
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: livehost
+      POSTGRES_USER: livehost
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U livehost -d livehost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    # serve = mode siaga: dashboard dan sinkron KB jalan, live belum dimulai.
+    command: ["serve"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://livehost@db/livehost
+      DASHBOARD_HOST: 0.0.0.0
+      AVATAR_STREAM_URL: rtmp://relay:1935/live/avatar
+      LIVETALKING_URL: http://livetalking:8010
+      SHOPEE_PARTNER_KEY_FILE: /run/secrets/shopee_partner_key
+      TOKEN_ENC_KEY_FILE: /run/secrets/token_enc_key
+      ADMIN_PASSWORD_HASH_FILE: /run/secrets/admin_password_hash
+      SESSION_SECRET_FILE: /run/secrets/session_secret
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      TZ: Asia/Jakarta
+    entrypoint: ["/bin/sh", "-c", "export ANTHROPIC_API_KEY=$$(cat $$ANTHROPIC_API_KEY_FILE) && PGPASSWORD=$$(cat /run/secrets/db_password) exec python -m livehost.main \"$$@\"", "--"]
+    secrets: [shopee_partner_key, token_enc_key, admin_password_hash, session_secret, anthropic_api_key, db_password]
+    volumes: [appdata:/app/data]
+    networks:
+      default:
+      edge:
+        aliases: [lrmlive]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: unless-stopped
+
+  # Relay RTMP lokal: LiveTalking push ke sini, compositor membaca dari sini.
+  relay:
+    profiles: [avatar]
+    image: bluenviron/mediamtx:latest
+    restart: unless-stopped
+
+  # Avatar open source (github.com/lipku/LiveTalking, Apache-2.0). Butuh GPU NVIDIA.
+  # Bangun image dari repo LiveTalking sesuai README-nya; output RTMP ke rtmp://relay:1935/live/avatar.
+  livetalking:
+    profiles: [avatar]
+    image: livetalking:local
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    volumes: [../data/avatar:/app/data/avatars]
+    restart: unless-stopped
+
+networks:
+  # Dibagi dengan container Caddy dari lrmcorp/ln.
+  edge:
+    name: lnint-edge
+    external: true
+
+secrets:
+  shopee_partner_key: {file: ./secrets/shopee_partner_key}
+  token_enc_key: {file: ./secrets/token_enc_key}
+  admin_password_hash: {file: ./secrets/admin_password_hash}
+  session_secret: {file: ./secrets/session_secret}
+  anthropic_api_key: {file: ./secrets/anthropic_api_key}
+  db_password: {file: ./secrets/db_password}
+
+volumes:
+  pgdata:
+  appdata:

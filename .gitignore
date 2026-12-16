@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# data runtime & rahasia (aturan 7)
+data/*.db
+data/secrets/
+data/style_guide.md
+data/kb_manual.json
+data/cover.jpg
+data/clips/*
+data/transcripts/*
+!data/clips/.gitkeep
+!data/transcripts/.gitkeep
+.env
+*.env
+!deploy/.env.example
+deploy/secrets/
+*.pem
+*.key
+bench_speech.csv
+shots/

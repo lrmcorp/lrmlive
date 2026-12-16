@@ -1,0 +1,233 @@
+"""Dashboard admin (brief komponen 5): pantau live, komentar tak terjawab, ambil alih,
+stop darurat, log ucapan, laporan."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from ..db import Comment, LiveSession, Utterance
+from ..reports import compare, hours_csv, session_report
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "lh_session"
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, salt, dk = stored.split("$")
+    except ValueError:
+        return False
+    calc = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
+    return hmac.compare_digest(calc.hex(), dk)
+
+
+def make_token(secret: str, ttl: int = 12 * 3600) -> str:
+    exp = str(int(time.time()) + ttl)
+    sig = hmac.new(secret.encode(), exp.encode(), hashlib.sha256).hexdigest()
+    return f"{exp}.{sig}"
+
+
+def check_token(secret: str, token: str | None) -> bool:
+    if not token or "." not in token:
+        return False
+    exp, sig = token.split(".", 1)
+    good = hmac.new(secret.encode(), exp.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, good) and int(exp) > time.time()
+
+
+@dataclass
+class Ctx:
+    settings: object
+    sm: object
+    bus: object
+    orchestrator: object | None = None
+
+
+class LoginIn(BaseModel):
+    password: str
+
+
+class SayIn(BaseModel):
+    text: str
+    comment_id: int | None = None
+
+
+class StopIn(BaseModel):
+    reason: str = "tombol stop darurat"
+
+
+class BanIn(BaseModel):
+    user_id: str
+
+
+def create_app(ctx: Ctx) -> FastAPI:
+    app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None)
+    secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
+    pw_hash = ctx.settings.admin_password_hash
+    if not pw_hash:
+        raise RuntimeError("ADMIN_PASSWORD_HASH belum di-set. Buat dengan: python -m livehost.main hash-password")
+
+    def auth(request: Request) -> None:
+        if not check_token(secret, request.cookies.get(COOKIE)):
+            raise HTTPException(401, "Belum login")
+
+    def orch():
+        if ctx.orchestrator is None:
+            raise HTTPException(409, "Live belum berjalan")
+        return ctx.orchestrator
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.post("/api/login")
+    def login(body: LoginIn, response: Response):
+        if not verify_password(body.password, pw_hash):
+            time.sleep(1)
+            raise HTTPException(401, "Password salah")
+        response.set_cookie(COOKIE, make_token(secret), httponly=True, samesite="strict",
+                            secure=os.environ.get("COOKIE_SECURE", "1") == "1")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(request: Request):
+        # Tanpa auth: halaman memakai ini untuk memilih layar login tanpa memicu error 401 di konsol.
+        return {"logged_in": check_token(secret, request.cookies.get(COOKIE))}
+
+    @app.post("/api/logout")
+    def logout(response: Response):
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.get("/api/state", dependencies=[Depends(auth)])
+    def state():
+        o = ctx.orchestrator
+        if o is None:
+            return {"state": "idle"}
+        return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
+                "session_id": o.session_id, "is_test": ctx.settings.is_test_live, "focus_item_id": o.focus_item_id,
+                "stats": o.stats, "stop_reason": o.stop_reason}
+
+    @app.get("/api/comments", dependencies=[Depends(auth)])
+    def comments(status: str | None = None, limit: int = 100):
+        o = orch()
+        with ctx.sm() as s:
+            q = select(Comment).where(Comment.session_id == o.session_id)
+            if status:
+                q = q.where(Comment.status.in_(status.split(",")))
+            rows = s.scalars(q.order_by(Comment.id.desc()).limit(limit))
+            return [{"id": c.id, "username": c.username, "user_id": c.user_id, "text": c.text, "category": c.category,
+                     "status": c.status, "reply": c.reply_text, "note": c.admin_note,
+                     "received_at": c.received_at.isoformat(), "latency_ms": c.latency_ms} for c in rows]
+
+    @app.get("/api/utterances", dependencies=[Depends(auth)])
+    def utterances(session_id: int | None = None, limit: int = 200):
+        sid = session_id or orch().session_id
+        with ctx.sm() as s:
+            rows = s.scalars(select(Utterance).where(Utterance.session_id == sid)
+                             .order_by(Utterance.id.desc()).limit(limit))
+            return [{"id": u.id, "kind": u.kind, "text": u.text, "fact_ids": u.fact_ids, "comment_id": u.comment_id,
+                     "at": u.created_at.isoformat()} for u in rows]
+
+    @app.post("/api/say", dependencies=[Depends(auth)])
+    def say(body: SayIn):
+        text = body.text.strip()
+        if not text:
+            raise HTTPException(400, "Teks kosong")
+        orch().say_manual(text, body.comment_id)
+        return {"ok": True}
+
+    @app.post("/api/comments/{cid}/ignore", dependencies=[Depends(auth)])
+    def ignore(cid: int):
+        orch().ignore_comment(cid)
+        return {"ok": True}
+
+    @app.post("/api/ban", dependencies=[Depends(auth)])
+    async def ban(body: BanIn):
+        await orch().ban_user(body.user_id)
+        return {"ok": True}
+
+    @app.post("/api/pause", dependencies=[Depends(auth)])
+    def pause():
+        orch().pause()
+        return {"ok": True}
+
+    @app.post("/api/resume", dependencies=[Depends(auth)])
+    def resume():
+        orch().resume()
+        return {"ok": True}
+
+    @app.post("/api/emergency-stop", dependencies=[Depends(auth)])
+    async def stop(body: StopIn):
+        await orch().emergency_stop(body.reason or "tombol stop darurat")
+        return {"ok": True}
+
+    @app.get("/api/sessions", dependencies=[Depends(auth)])
+    def sessions():
+        with ctx.sm() as s:
+            return [{"id": x.id, "host_type": x.host_type, "is_test": x.is_test, "title": x.title,
+                     "started_at": x.started_at.isoformat(), "ended_at": x.ended_at.isoformat() if x.ended_at else None}
+                    for x in s.scalars(select(LiveSession).order_by(LiveSession.id.desc()))]
+
+    @app.get("/api/report/{sid}", dependencies=[Depends(auth)])
+    def report(sid: int):
+        try:
+            return session_report(ctx.sm, sid)
+        except KeyError:
+            raise HTTPException(404, "Sesi tidak ada")
+
+    # Bukan "/{sid}.csv": rute JSON di atas menangkap "1.csv" lebih dulu lalu gagal parsing int (422).
+    @app.get("/api/report/{sid}/csv", dependencies=[Depends(auth)])
+    def report_csv(sid: int):
+        try:
+            rep = session_report(ctx.sm, sid)
+        except KeyError:
+            raise HTTPException(404, "Sesi tidak ada")
+        return PlainTextResponse(hours_csv(rep), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="laporan-sesi-{sid}.csv"'})
+
+    @app.get("/api/compare", dependencies=[Depends(auth)])
+    def cmp():
+        return compare(ctx.sm)
+
+    @app.websocket("/ws")
+    async def ws(websocket: WebSocket):
+        if not check_token(secret, websocket.cookies.get(COOKIE)):
+            await websocket.close(code=4401)
+            return
+        await websocket.accept()
+        q = ctx.bus.subscribe()
+        try:
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=20)
+                except asyncio.TimeoutError:
+                    ev = {"type": "ping"}
+                await websocket.send_json(ev)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            ctx.bus.unsubscribe(q)
+
+    return app

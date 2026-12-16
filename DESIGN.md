@@ -22,7 +22,7 @@ Empat halaman, dipilih lewat alamat (`#live`, `#pesanan`, `#laporan`, `#akun`) s
 | Halaman | Isi |
 |---|---|
 | Pantau live | 4 angka, antrean admin (kolom kiri yang lebih lebar), ambil alih suara, komentar masuk, log ucapan AI |
-| Pesanan Shopee | status toko, filter status berupa tombol, cari, daftar pesanan |
+| Toko dan pesanan | daftar toko Shopee dan TikTok (hubungkan, sinkron, putuskan), filter toko dan status, cari, daftar pesanan |
 | Laporan | ringkasan sesi dan tabel per jam, unduh CSV |
 | Akun | akun sendiri (ganti password, keluar); untuk pemilik juga daftar pengguna dan aktivitas admin |
 

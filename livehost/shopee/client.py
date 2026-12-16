@@ -84,15 +84,47 @@ class TokenStore:
         tmp.replace(self.path)
 
 
+class DbTokenStore:
+    """Token satu toko Shopee di database (ShopVault). shop_id 0 = toko live: SHOPEE_SHOP_ID kalau diisi di
+    pengaturan, selain itu toko Shopee pertama yang terhubung."""
+
+    def __init__(self, vault, shop_id: int = 0):
+        self.vault, self.shop_id = vault, int(shop_id or 0)
+
+    def _sid(self) -> int:
+        if self.shop_id:
+            return self.shop_id
+        from ..market.vault import CONNECTED
+
+        for row in self.vault.shops("shopee"):
+            if row.status == CONNECTED:
+                return int(row.shop_id)
+        return 0
+
+    def load(self) -> ShopTokens | None:
+        sid = self._sid()
+        t = self.vault.tokens("shopee", sid) if sid else None
+        if not t:
+            return None
+        return ShopTokens(t["access_token"], t["refresh_token"], float(t.get("expire_at") or 0), sid)
+
+    def save(self, tokens: ShopTokens) -> None:
+        sid = int(tokens.shop_id or self._sid())
+        self.vault.save_shop("shopee", sid, {"access_token": tokens.access_token,
+                                             "refresh_token": tokens.refresh_token, "expire_at": tokens.expire_at},
+                             expire_at=tokens.expire_at)
+
+
 class ShopeeClient:
     def __init__(
         self,
         partner_id: int,
         partner_key: str,
         shop_id: int,
-        token_store: TokenStore,
+        token_store: TokenStore | DbTokenStore,
         base_url: str = "https://partner.shopeemobile.com",
         timeout: float = 5.0,
+        http: httpx.AsyncClient | None = None,
     ):
         if not partner_key:
             raise RuntimeError("SHOPEE_PARTNER_KEY belum di-set")
@@ -101,10 +133,12 @@ class ShopeeClient:
         self._shop_id = shop_id
         self.tokens = token_store
         self.base_url = base_url.rstrip("/")
-        self.http = httpx.AsyncClient(timeout=timeout)
+        self._own_http = http is None
+        self.http = http or httpx.AsyncClient(timeout=timeout)
 
     async def aclose(self) -> None:
-        await self.http.aclose()
+        if self._own_http:
+            await self.http.aclose()
 
     @property
     def shop_id(self) -> int:
@@ -182,6 +216,9 @@ class ShopeeClient:
         if data.get("error"):
             raise ShopeeError(path, data.get("error", ""), data.get("message", ""))
         return data.get("response", data)
+
+    async def get_shop_info(self) -> dict:
+        return await self.call("GET", "/api/v2/shop/get_shop_info")
 
     async def get_item_list(self, offset: int = 0, page_size: int = 100) -> dict:
         return await self.call(
@@ -312,3 +349,68 @@ def push_address(stream: dict) -> str:
     if not key or key in url:
         return url
     return f"{url.rstrip('/')}/{key}"
+
+
+class ShopeeApp:
+    """App Shopee (partner_id + partner_key) yang melayani banyak toko. Satu klien per toko lewat client(shop_id);
+    semua klien berbagi satu koneksi HTTP."""
+
+    def __init__(self, partner_id: int, partner_key: str, vault, base_url: str = "https://partner.shopeemobile.com",
+                 live_shop_id: int = 0, timeout: float = 5.0):
+        if not partner_key:
+            raise RuntimeError("SHOPEE_PARTNER_KEY belum di-set")
+        self.partner_id, self._partner_key, self.vault = partner_id, partner_key, vault
+        self.base_url = base_url.rstrip("/")
+        self.live_shop_id = int(live_shop_id or 0)
+        self.http = httpx.AsyncClient(timeout=timeout)
+
+    @property
+    def sandbox(self) -> bool:
+        return "test-stable" in self.base_url
+
+    def client(self, shop_id: int = 0) -> ShopeeClient:
+        return ShopeeClient(self.partner_id, self._partner_key, int(shop_id or 0),
+                            DbTokenStore(self.vault, int(shop_id or 0)), self.base_url, http=self.http)
+
+    def live_client(self) -> ShopeeClient:
+        """Klien toko live (aturan 4: satu avatar untuk satu toko)."""
+        return self.client(self.live_shop_id)
+
+    def auth_url(self, redirect: str) -> str:
+        return self.client().auth_url(redirect)
+
+    def verify_push(self, url: str, body: bytes, authorization: str | None) -> bool:
+        return verify_push(self._partner_key, url, body, authorization)
+
+    async def connect(self, code: str, shop_id: int = 0, main_account_id: int = 0, by: str | None = None) -> list[int]:
+        """Tukar code dari callback login dengan token, lalu simpan setiap toko. Mengembalikan daftar shop_id.
+
+        Login akun toko mengirim shop_id. Login akun utama (main account) mengirim main_account_id, dan token/get
+        mengembalikan semua toko di bawahnya (shop_id_list).
+        """
+        c = self.client()
+        if shop_id:
+            body = {"code": code, "shop_id": int(shop_id), "partner_id": self.partner_id}
+        elif main_account_id:
+            body = {"code": code, "main_account_id": int(main_account_id), "partner_id": self.partner_id}
+        else:
+            raise RuntimeError("Shopee tidak mengirim shop_id atau main_account_id")
+        data = await c._public_post("/api/v2/auth/token/get", body)
+        shops = [int(shop_id)] if shop_id else [int(x) for x in data.get("shop_id_list") or []]
+        if not shops:
+            raise RuntimeError("Akun ini tidak punya toko yang bisa dihubungkan")
+        expire_at = time.time() + int(data["expire_in"])
+        tokens = {"access_token": data["access_token"], "refresh_token": data["refresh_token"], "expire_at": expire_at}
+        for sid in shops:
+            self.vault.save_shop("shopee", sid, tokens, expire_at=expire_at, by=by)
+        for sid in shops:
+            try:
+                info = await self.client(sid).get_shop_info()
+                self.vault.save_shop("shopee", sid, self.vault.tokens("shopee", sid) or tokens, expire_at=expire_at,
+                                     name=info.get("shop_name") or None, region=info.get("region") or None)
+            except Exception as e:  # noqa: BLE001 - nama toko hanya pelengkap
+                log.warning("Nama toko Shopee %s tidak bisa diambil: %s", sid, e)
+        return shops
+
+    async def aclose(self) -> None:
+        await self.http.aclose()

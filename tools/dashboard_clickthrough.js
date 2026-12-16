@@ -100,7 +100,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   ok('Lanjutkan: back to live');
 
   // pages: each sidebar link shows exactly one view, header title follows, Back returns
-  for (const [h, title] of [['#pesanan', 'Pesanan Shopee'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
+  for (const [h, title] of [['#pesanan', 'Toko dan pesanan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
     await page.click(`.side a[href="${h}"]`);
     await page.waitForFunction((t) => document.getElementById('viewTitle').textContent === t, title, { timeout: 3000 }).catch(() => {});
     const st = await page.evaluate(() => ({ shown: [...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id),
@@ -148,7 +148,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check((await pp.textContent('#viewTitle')) === 'Akun saya', 'admin piket: menu says "Akun saya"');
   await pp.click('.side a[href="#pesanan"]');
   await pp.waitForTimeout(500);
-  check(!(await pp.isVisible('#connectBtn')), 'admin piket: no Hubungkan toko button');
+  check(!(await pp.isVisible('#connectShopee')) && !(await pp.isVisible('#connectTiktok')), 'admin piket: no Hubungkan toko buttons');
   check(await pp.evaluate(async () => (await fetch('/api/users')).status) === 403, 'admin piket: /api/users answers 403');
   await pc.close();
   await page.click('#auditBtn');

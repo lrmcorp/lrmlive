@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from livehost.dashboard.app import Ctx, create_app, hash_password
-from livehost.db import Order, PushEvent, make_engine
-from livehost.shopee.client import ShopeeClient, ShopTokens, TokenStore, sign, verify_push
+from livehost.db import AdminUser, MarketShop, Order, PushEvent, make_engine
+from livehost.market.sync import MarketSync
+from livehost.market.vault import ShopVault
+from livehost.shopee.client import ShopeeApp, ShopeeClient, ShopTokens, TokenStore, sign, verify_push
 from livehost.shopee.orders import OrderSyncJob
 from livehost.show.orchestrator import EventBus
 
@@ -40,6 +42,8 @@ class FakeShopee:
         self.orders = {"A1": detail("A1", "READY_TO_SHIP"), "B2": detail("B2", "PROCESSED"),
                        "C3": detail("C3", "COMPLETED")}
         self.tracking = {"B2": "SPXID000111"}
+        self.shop_of: dict[str, int] = {}  # order_sn -> shop_id; default toko 555
+        self.refresh_fails = False
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         q = {k: v[0] for k, v in parse_qs(urlparse(str(req.url)).query).items()}
@@ -51,12 +55,20 @@ class FakeShopee:
             assert q["sign"] == want
         if path == "/api/v2/auth/token/get":
             body = json.loads(req.content)
+            extra = {"shop_id_list": [555, 777]} if "main_account_id" in body else {}
             return httpx.Response(200, json={"access_token": "at-" + body["code"], "refresh_token": "rt",
+                                             "expire_in": 14400, "error": "", **extra})
+        if path == "/api/v2/auth/access_token/get":
+            if self.refresh_fails:
+                return httpx.Response(200, json={"error": "error_auth", "message": "Invalid refresh_token"})
+            return httpx.Response(200, json={"access_token": "at-baru", "refresh_token": "rt-baru",
                                              "expire_in": 14400, "error": ""})
+        if path == "/api/v2/shop/get_shop_info":
+            return httpx.Response(200, json={"error": "", "shop_name": f"Toko {q['shop_id']}", "region": "ID"})
         if path == "/api/v2/order/get_order_list":
             assert q["time_range_field"] == "update_time"
             assert int(q["time_to"]) - int(q["time_from"]) <= 15 * 86400
-            sns = sorted(self.orders)
+            sns = sorted(sn for sn in self.orders if str(self.shop_of.get(sn, 555)) == q["shop_id"])
             if not q.get("cursor"):
                 return httpx.Response(200, json={"error": "", "response": {
                     "more": True, "next_cursor": "2", "order_list": [{"order_sn": s} for s in sns[:2]]}})
@@ -156,17 +168,34 @@ def test_old_order_table_gets_new_columns(tmp_path):
         assert conn.execute(text("SELECT status FROM order_rec")).scalar() == "COMPLETED"
 
 
-def app_client(settings, sm, monkeypatch, shopee, orders=None):
+def make_market(sm, fake, shops=(555,)):
+    vault = ShopVault(sm, Fernet.generate_key().decode())
+    app = ShopeeApp(1001, KEY, vault, "https://partner.test-stable.shopeemobile.com")
+    app.http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    for sid in shops:
+        vault.save_shop("shopee", sid, {"access_token": "at", "refresh_token": "rt", "expire_at": time.time() + 3600},
+                        expire_at=time.time() + 3600, name=f"Toko {sid}")
+    return app, MarketSync(sm, vault, app, None), vault
+
+
+def app_client(settings, sm, monkeypatch, shopee=None, market=None, tiktok=None):
     monkeypatch.setenv("ADMIN_PASSWORD_HASH", hash_password("rahasia-panjang"))
     monkeypatch.setenv("COOKIE_SECURE", "0")
     monkeypatch.setenv("SESSION_SECRET", "rahasia-sesi-uji")
     settings.shopee_redirect_url = "https://live.example.test/shopee/callback"
     settings.shopee_push_url = PUSH_URL
-    return TestClient(create_app(Ctx(settings, sm, EventBus(), None, shopee, orders)))
+    settings.tiktok_redirect_url = "https://live.example.test/tiktok/callback"
+    return TestClient(create_app(Ctx(settings, sm, EventBus(), None, shopee, market, tiktok)))
 
 
-def test_push_route_checks_signature(tmp_path, settings, sm, monkeypatch):
-    c = app_client(settings, sm, monkeypatch, make_client(tmp_path, FakeShopee()))
+def login(c, user="admin"):
+    assert c.post("/api/login", json={"username": user, "password": "rahasia-panjang"}).status_code == 200
+
+
+def test_push_route_checks_signature(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    app, market, _ = make_market(sm, fake)
+    c = app_client(settings, sm, monkeypatch, app, market)
     body = json.dumps({"code": 3, "shop_id": 555, "timestamp": 1, "data": {"ordersn": "A1"}}).encode()
     sig = hmac.new(KEY.encode(), PUSH_URL.encode() + b"|" + body, hashlib.sha256).hexdigest()
     assert c.post("/shopee/push", content=body, headers={"Authorization": "salah"}).status_code == 401
@@ -174,52 +203,128 @@ def test_push_route_checks_signature(tmp_path, settings, sm, monkeypatch):
     assert r.status_code == 204 and r.content == b""
     with sm() as s:
         ev = s.query(PushEvent).one()
-        assert ev.code == 3 and ev.data == {"ordersn": "A1"}
+        assert ev.code == 3 and ev.data == {"ordersn": "A1"} and ev.platform == "shopee"
+        assert s.get(Order, "A1").shop_id == "555"  # push langsung menarik pesanan itu
 
 
-def test_connect_and_callback(tmp_path, settings, sm, monkeypatch):
-    fake = FakeShopee()
-    client = make_client(tmp_path, fake, connected=False)
-    c = app_client(settings, sm, monkeypatch, client)
-    assert c.get("/shopee/connect", follow_redirects=False).status_code == 401  # harus login
-    c.post("/api/login", json={"password": "rahasia-panjang"})
-    assert c.get("/api/shopee/status").json()["connected"] is False
+def connect_shop(c, anon, shop_id, code):
     r = c.get("/shopee/connect", follow_redirects=False)
     assert r.status_code == 303
-    auth = parse_qs(urlparse(r.headers["location"]).query)
-    redirect = auth["redirect"][0]
+    redirect = parse_qs(urlparse(r.headers["location"]).query)["redirect"][0]
     assert redirect.startswith("https://live.example.test/shopee/callback?state=")
     state = parse_qs(urlparse(redirect).query)["state"][0]
-    # state tidak bisa dipakai sebagai cookie login.
-    anon = app_client(settings, sm, monkeypatch, client)
+    return state, anon.get(f"/shopee/callback?state={state}&code={code}&shop_id={shop_id}", follow_redirects=False)
+
+
+def test_connect_several_shops_one_click_each(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    app, market, vault = make_market(sm, fake, shops=())
+    c = app_client(settings, sm, monkeypatch, app, market)
+    assert c.get("/shopee/connect", follow_redirects=False).status_code == 401  # harus login
+    login(c)
+    assert c.get("/api/shops").json()["shops"] == []
+    anon = app_client(settings, sm, monkeypatch, app, market)
+    state, r = connect_shop(c, anon, 555, "k1")
+    # Callback datang tanpa cookie (SameSite=Strict), cukup dengan state yang valid.
+    assert r.status_code == 303 and "toko=terhubung" in r.headers["location"] and "Toko%20555" in r.headers["location"]
+    _, r = connect_shop(c, anon, 777, "k2")
+    assert "toko=terhubung" in r.headers["location"]
+    shops = c.get("/api/shops").json()["shops"]
+    assert [(s["shop_id"], s["name"], s["status"], s["connected_by"]) for s in shops] == [
+        ("555", "Toko 555", "terhubung", "admin"), ("777", "Toko 777", "terhubung", "admin")]
+    assert [s["is_live"] for s in shops] == [True, False]  # toko pertama jadi toko live (aturan 4)
+    assert vault.tokens("shopee", 777)["access_token"] == "at-k2"
+    with sm() as s:  # token terenkripsi di database
+        assert all("at-k" not in (m.token_enc or "") for m in s.query(MarketShop))
+    # state tidak bisa dipakai sebagai cookie login, dan state palsu ditolak.
     anon.cookies.set("lh_session", state)
     assert anon.get("/api/state").status_code == 401
     assert anon.get("/shopee/callback?state=palsu&code=x&shop_id=555").status_code == 400
-    # Callback datang tanpa cookie (SameSite=Strict), cukup dengan state yang valid.
-    r = anon.get(f"/shopee/callback?state={state}&code=kode1&shop_id=555", follow_redirects=False)
-    assert r.status_code == 303 and "terhubung" in r.headers["location"]
-    t = client.tokens.load()
-    assert t.access_token == "at-kode1" and t.shop_id == 555
-    st = c.get("/api/shopee/status").json()
-    assert st["connected"] and st["shop_id"] == 555
+    r = anon.get(f"/shopee/callback?state={state}&code=x", follow_redirects=False)
+    assert "toko=gagal" in r.headers["location"]
 
 
-def test_orders_api(tmp_path, settings, sm, monkeypatch):
-    client = make_client(tmp_path, FakeShopee())
-    job = OrderSyncJob(sm, client)
-    c = app_client(settings, sm, monkeypatch, client, job)
-    c.post("/api/login", json={"password": "rahasia-panjang"})
-    assert c.post("/api/orders/sync").json() == {"ok": True, "changed": 3}
+def test_admin_piket_cannot_connect_or_disconnect(settings, sm, monkeypatch):
+    app, market, vault = make_market(sm, FakeShopee())
+    c = app_client(settings, sm, monkeypatch, app, market)
+    login(c)
+    assert c.post("/api/users", json={"username": "rina", "name": "Rina", "role": "admin",
+                                      "password": "rahasia-panjang"}).status_code == 201
+    r2 = app_client(settings, sm, monkeypatch, app, market)
+    login(r2, "rina")
+    assert r2.get("/shopee/connect", follow_redirects=False).status_code == 403
+    sid = r2.get("/api/shops").json()["shops"][0]["id"]
+    assert r2.delete(f"/api/shops/{sid}").status_code == 403
+    assert r2.post(f"/api/shops/{sid}/sync").json()["ok"] is True  # sinkron boleh untuk admin piket
+
+
+def test_main_account_brings_all_shops(settings, sm, monkeypatch):
+    app, market, vault = make_market(sm, FakeShopee(), shops=())
+    asyncio.run(app.connect("km", main_account_id=9, by="admin"))
+    assert sorted(r.shop_id for r in vault.shops("shopee")) == ["555", "777"]
+
+
+def test_orders_from_all_shops(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    fake.shop_of["C3"] = 777
+    app, market, vault = make_market(sm, fake, shops=(555, 777))
+    c = app_client(settings, sm, monkeypatch, app, market)
+    login(c)
+    r = c.post("/api/orders/sync").json()
+    assert r == {"ok": True, "changed": 3, "errors": []}
+    assert [o["order_sn"] for o in c.get("/api/orders?shop=777").json()] == ["C3"]
     rows = c.get("/api/orders?status=PROCESSED").json()
-    assert [r["order_sn"] for r in rows] == ["B2"] and rows[0]["tracking_number"] == "SPXID000111"
-    assert [r["order_sn"] for r in c.get("/api/orders?q=SPXID000111").json()] == ["B2"]
-    st = c.get("/api/shopee/status").json()
+    assert [(o["order_sn"], o["platform"], o["shop_name"]) for o in rows] == [("B2", "shopee", "Toko 555")]
+    assert rows[0]["tracking_number"] == "SPXID000111"
+    assert [o["order_sn"] for o in c.get("/api/orders?q=SPXID000111").json()] == ["B2"]
+    assert c.get("/api/orders?platform=tiktok").json() == []
+    st = c.get("/api/shops").json()
     assert st["orders"]["counts"] == {"READY_TO_SHIP": 1, "PROCESSED": 1, "COMPLETED": 1}
+    assert {s["shop_id"]: s["last_sync_count"] for s in st["shops"]} == {"555": 2, "777": 1}
 
 
-def test_shopee_not_configured(settings, sm, monkeypatch):
-    c = app_client(settings, sm, monkeypatch, None)
-    c.post("/api/login", json={"password": "rahasia-panjang"})
-    assert c.get("/api/shopee/status").json()["configured"] is False
+def test_disconnect_and_lost_authorization(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    app, market, vault = make_market(sm, fake, shops=(555, 777))
+    c = app_client(settings, sm, monkeypatch, app, market)
+    login(c)
+    shops = {s["shop_id"]: s["id"] for s in c.get("/api/shops").json()["shops"]}
+    assert c.delete(f"/api/shops/{shops['777']}").json() == {"ok": True}
+    assert [s["shop_id"] for s in c.get("/api/shops").json()["shops"]] == ["555"]
+    assert vault.get("shopee", 777).token_enc is None  # token dibuang
+    # Shopee mencabut izin toko 555 (push kode 2).
+    asyncio.run(market.handle_shopee_push(None, 2, 555, {}))
+    s555 = c.get("/api/shops").json()["shops"][0]
+    assert s555["status"] == "perlu_login" and "Hubungkan ulang" in s555["last_error"]
+    assert c.post(f"/api/shops/{shops['555']}/sync").status_code == 409
+
+
+def test_expired_refresh_marks_shop(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    fake.refresh_fails = True
+    app, market, vault = make_market(sm, fake, shops=())
+    vault.save_shop("shopee", 555, {"access_token": "at", "refresh_token": "rt", "expire_at": time.time() - 10},
+                    expire_at=time.time() - 10, name="Toko 555")
+    asyncio.run(market.run_once())
+    row = vault.get("shopee", 555)
+    assert row.status == "perlu_login"
+
+
+def test_legacy_token_file_moves_to_database(tmp_path, sm):
+    key = Fernet.generate_key().decode()
+    TokenStore(tmp_path / "shop_tokens.enc", key).save(ShopTokens("at-lama", "rt-lama", time.time() + 3600, 555))
+    vault = ShopVault(sm, key)
+    assert vault.import_legacy_file(tmp_path / "shop_tokens.enc", 0)
+    assert vault.tokens("shopee", 555)["access_token"] == "at-lama"
+    assert not (tmp_path / "shop_tokens.enc").exists() and (tmp_path / "shop_tokens.enc.dipindah").exists()
+
+
+def test_not_configured(settings, sm, monkeypatch):
+    c = app_client(settings, sm, monkeypatch)
+    login(c)
+    st = c.get("/api/shops").json()
+    assert st["shopee"]["configured"] is False and st["tiktok"]["configured"] is False and st["shops"] == []
     assert c.get("/shopee/connect", follow_redirects=False).status_code == 409
+    assert c.get("/tiktok/connect", follow_redirects=False).status_code == 409
     assert c.post("/shopee/push", content=b"{}").status_code == 401
+    assert c.post("/tiktok/webhook", content=b"{}").status_code == 401

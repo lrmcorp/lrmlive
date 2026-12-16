@@ -41,11 +41,37 @@ def make_llm(s: Settings, override: str | None = None):
     return FakeLLM() if provider == "fake" else ClaudeLLM(s.llm_model)
 
 
-def make_shopee(s: Settings):
-    from .shopee.client import ShopeeClient, TokenStore
+def make_vault(s: Settings, sm):
+    """Penyimpanan token toko terenkripsi. Token lama dari file (versi satu toko) dipindah ke database sekali."""
+    from .market.vault import ShopVault
 
-    store = TokenStore(s.data_dir / "secrets" / "shop_tokens.enc", s.token_enc_key)
-    return ShopeeClient(s.shopee_partner_id, s.shopee_partner_key or "", s.shopee_shop_id, store, s.shopee_base_url)
+    vault = ShopVault(sm, s.token_enc_key)
+    vault.import_legacy_file(s.data_dir / "secrets" / "shop_tokens.enc", s.shopee_shop_id)
+    return vault
+
+
+def make_shopee_app(s: Settings, vault):
+    from .shopee.client import ShopeeApp
+
+    if not (s.shopee_partner_id and s.shopee_partner_key):
+        return None
+    return ShopeeApp(s.shopee_partner_id, s.shopee_partner_key, vault, s.shopee_base_url, s.shopee_shop_id)
+
+
+def make_tiktok_app(s: Settings, vault):
+    from .tiktok.client import TikTokApp
+
+    if not (s.tiktok_app_key and s.tiktok_service_id and s.tiktok_app_secret):
+        return None
+    return TikTokApp(s.tiktok_app_key, s.tiktok_app_secret, s.tiktok_service_id, vault)
+
+
+def make_shopee(s: Settings, sm=None):
+    """Klien Shopee untuk toko live (aturan 4)."""
+    app = make_shopee_app(s, make_vault(s, sm or make_sessionmaker(s.database_url)))
+    if app is None:
+        raise SystemExit("SHOPEE_PARTNER_ID dan SHOPEE_PARTNER_KEY belum diisi. Lihat deploy/DEPLOY.md.")
+    return app
 
 
 def load_style(s: Settings) -> str:
@@ -64,12 +90,12 @@ def build(s: Settings, sm, live, llm, tts, avatar, compositor=None, kb_job=None)
     return orch, bus
 
 
-async def serve_dashboard(s: Settings, sm, bus, orch, shopee=None, orders=None) -> None:
+async def serve_dashboard(s: Settings, sm, bus, orch, shopee=None, orders=None, tiktok=None) -> None:
     import uvicorn
 
     from .dashboard.app import Ctx, create_app
 
-    app = create_app(Ctx(s, sm, bus, orch, shopee, orders))
+    app = create_app(Ctx(s, sm, bus, orch, shopee, orders, tiktok))
     config = uvicorn.Config(app, host=s.dashboard_host, port=s.dashboard_port, log_level="warning")
     await uvicorn.Server(config).serve()
 
@@ -124,7 +150,8 @@ async def cmd_run(args) -> None:
     if s.is_test_live:
         log.warning("Mode SESI UJI (aturan 6). Untuk toko utama isi ALLOW_MAIN_SHOP dan SHOPEE_AI_LIVE_APPROVAL_REF.")
     sm = make_sessionmaker(s.database_url)
-    client = make_shopee(s)
+    shopee = make_shopee(s, sm)
+    client = shopee.live_client()
     kb_job = KbSyncJob(sm, s, client)
     await kb_job.run_once()
     if kb_job.last_error:
@@ -146,36 +173,44 @@ async def cmd_run(args) -> None:
         await asyncio.gather(*tasks)
     finally:
         await orch.emergency_stop("proses dihentikan")
-        await client.aclose()
+        await shopee.aclose()
 
 
 async def cmd_serve(args) -> None:
-    """Mode siaga untuk server: dashboard, sinkron KB, dan sinkron pesanan jalan; live belum dimulai."""
-    from .shopee.orders import OrderSyncJob
+    """Mode siaga untuk server: dashboard, sinkron KB, dan sinkron pesanan semua toko jalan; live belum dimulai."""
+    from .market.sync import MarketSync
 
     s = load_settings()
     sm = make_sessionmaker(s.database_url)
-    client = make_shopee(s) if s.shopee_partner_id and s.shopee_partner_key else None
+    vault = make_vault(s, sm) if s.token_enc_key else None
+    shopee = make_shopee_app(s, vault) if vault else None
+    tiktok = make_tiktok_app(s, vault) if vault else None
+    client = shopee.live_client() if shopee else None
     kb_job = KbSyncJob(sm, s, client)
-    orders = OrderSyncJob(sm, client, s.order_sync_interval) if client else None
+    market = MarketSync(sm, vault, shopee, tiktok, s.order_sync_interval) if (shopee or tiktok) else None
     orch, bus = build(s, sm, client, make_llm(s), NullTTS(), NullAvatar(), None, kb_job)
-    tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, client, orders))]
+    tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, shopee, market, tiktok))]
     if client:
-        tasks += [asyncio.create_task(kb_job.run_forever()), asyncio.create_task(orders.run_forever())]
+        tasks.append(asyncio.create_task(kb_job.run_forever()))
     else:
-        log.warning("SHOPEE_PARTNER_ID atau partner_key kosong: sinkron Shopee tidak jalan. Lihat deploy/DEPLOY.md.")
+        log.warning("Shopee belum dikonfigurasi (partner_id, partner_key, TOKEN_ENC_KEY). Lihat deploy/DEPLOY.md.")
+    if market:
+        tasks.append(asyncio.create_task(market.run_forever()))
+    if tiktok is None:
+        log.info("TikTok Shop belum dikonfigurasi (TIKTOK_APP_KEY, TIKTOK_SERVICE_ID, app_secret).")
     log.info("Mode siaga: dashboard aktif, live belum dimulai.")
     try:
         await asyncio.gather(*tasks)
     finally:
-        if client:
-            await client.aclose()
+        for app in (shopee, tiktok):
+            if app:
+                await app.aclose()
 
 
 async def cmd_sync(args) -> None:
     s = load_settings()
     sm = make_sessionmaker(s.database_url)
-    client = make_shopee(s) if s.shopee_partner_id else None
+    client = make_shopee(s, sm).live_client() if s.shopee_partner_id else None
     job = KbSyncJob(sm, s, client)
     await job.run_once()
     print("OK" if not job.last_error else f"GAGAL: {job.last_error}")
@@ -239,8 +274,10 @@ async def cmd_auth_url(args) -> None:
 
 async def cmd_auth(args) -> None:
     s = load_settings()
-    await make_shopee(s).exchange_code(args.code, args.shop_id or None)
-    print("Token toko tersimpan terenkripsi.")
+    app = make_shopee(s)
+    shops = await app.connect(args.code, args.shop_id or s.shopee_shop_id, by="terminal")
+    await app.aclose()
+    print(f"Token toko {', '.join(map(str, shops))} tersimpan terenkripsi.")
 
 
 def main(argv: list[str] | None = None) -> None:

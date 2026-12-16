@@ -75,10 +75,10 @@
   .btn.ghost:hover:not(:disabled) { background: var(--slate-100); color: var(--slate-900); }
   .btn:disabled { opacity: .5; }
 
-  input, textarea { width: 100%; font: 500 .875rem var(--font); color: var(--slate-900); background: var(--slate-50);
+  input, textarea, select { width: 100%; font: 500 .875rem var(--font); color: var(--slate-900); background: var(--slate-50);
                     border: 1px solid var(--field); border-radius: var(--r-xl); padding: .5rem .875rem; min-height: 44px;
                     transition: background .15s, border-color .15s, box-shadow .15s; }
-  input:focus, textarea:focus { outline: none; background: #fff; border-color: var(--em-600); box-shadow: 0 0 0 3px rgb(16 185 129 / .25); }
+  input:focus, textarea:focus, select:focus { outline: none; background: #fff; border-color: var(--em-600); box-shadow: 0 0 0 3px rgb(16 185 129 / .25); }
   textarea { resize: vertical; min-height: 5rem; line-height: 1.55; }
   label.lbl { display: block; font-weight: 700; font-size: .8125rem; color: var(--slate-700); margin-bottom: .375rem; }
   .hint { font-size: .75rem; color: var(--slate-500); }
@@ -222,6 +222,14 @@
   .who time { color: var(--slate-500); font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; }
   .text { margin-top: .25rem; color: var(--slate-800); }
   .note { margin-top: .25rem; font-size: .75rem; color: var(--slate-500); font-weight: 500; }
+  .note.error { color: var(--ro-700); }
+  td.sn .note { font-family: var(--font); }
+  .addshop { display: grid; gap: .625rem; padding: 1rem 1.25rem 1.25rem; border-top: 1px solid var(--slate-100); }
+  .shopsel { display: flex; align-items: center; gap: .375rem .625rem; flex-wrap: wrap; min-width: 0; }
+  .shopsel label { font-weight: 700; font-size: .8125rem; color: var(--slate-700); }
+  .shopsel select { width: auto; min-width: 0; max-width: 100%; flex: 0 1 20rem; }
+  .filters > *, .addshop > * { min-width: 0; }
+  .addshop .btn { white-space: normal; text-align: center; max-width: 100%; }
   .answer { margin-top: .75rem; }
   .answer .row input { flex: 1 1 14rem; width: auto; }
   .takeover { padding: 1rem 1.25rem 1.25rem; }
@@ -327,6 +335,7 @@
     h1 { font-size: 1.375rem; line-height: 1.875rem; }
     .pagehead .row, .pagehead .row .btn { width: 100%; }
     .pagehead .row .btn { flex: 1; }
+    .addshop .row .btn { flex: 1 1 100%; }
     /* Angka jadi baris ringkas (label kiri, angka kanan) supaya antrean admin naik ke layar pertama. */
     .strip { gap: .5rem; }
     .stat { padding: .5rem .875rem; display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
@@ -425,7 +434,7 @@
         <p class="auth-err" id="loginErr" role="alert" hidden></p>
         <button type="submit" class="btn primary" id="loginBtn">Masuk</button>
       </form>
-      <p class="auth-note"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-shield"/></svg>Token toko Shopee disimpan terenkripsi di server.</p>
+      <p class="auth-note"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-shield"/></svg>Token toko Shopee dan TikTok disimpan terenkripsi di server.</p>
     </section>
     <section class="auth-side" aria-label="Isi dashboard">
       <h2>Satu layar untuk live AI 24 jam</h2>
@@ -446,7 +455,7 @@
     </div>
     <nav class="nav" aria-label="Halaman dashboard">
       <a href="#live" data-view="live"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-live"/></svg><span class="lbl">Pantau live</span><span class="count zero" data-count="queue">0</span></a>
-      <a href="#pesanan" data-view="pesanan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-bag"/></svg><span class="lbl">Pesanan Shopee</span><span class="count zero" data-count="ship">0</span></a>
+      <a href="#pesanan" data-view="pesanan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-bag"/></svg><span class="lbl">Toko dan pesanan</span><span class="count zero" data-count="ship">0</span></a>
       <a href="#laporan" data-view="laporan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-chart"/></svg><span class="lbl">Laporan</span></a>
       <a href="#akun" data-view="akun"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl" data-akun-label>Akun</span></a>
     </nav>
@@ -545,28 +554,40 @@
         <section class="view" id="v-pesanan" data-view="pesanan" aria-labelledby="hShop" hidden>
           <div class="pagehead">
             <div>
-              <h1 id="hShop">Pesanan Shopee</h1>
-              <p class="sub" id="shopState">Memuat status toko...</p>
+              <h1 id="hShop">Toko dan pesanan</h1>
+              <p class="sub" id="shopState">Memuat toko...</p>
             </div>
             <div class="row">
-              <a class="btn" id="connectBtn" href="/shopee/connect" hidden>Hubungkan toko Shopee</a>
-              <button type="button" class="btn primary" id="syncBtn" disabled><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-refresh"/></svg><span>Sinkron sekarang</span></button>
+              <button type="button" class="btn primary" id="syncBtn" disabled><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-refresh"/></svg><span>Sinkron semua</span></button>
             </div>
           </div>
-          <dl class="summary" id="shopFacts"></dl>
+          <dl class="summary" id="shopFacts" hidden></dl>
+          <section class="card" aria-labelledby="sTitle">
+            <div class="card-h"><h2 id="sTitle">Toko terhubung</h2><span class="hint" id="sCount"></span></div>
+            <ul id="shops"></ul>
+            <p class="empty" id="shopsState">Memuat toko...</p>
+            <div class="addshop" id="addShop" hidden>
+              <div class="row">
+                <a class="btn" id="connectShopee" href="/shopee/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko Shopee</a>
+                <a class="btn" id="connectTiktok" href="/tiktok/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko TikTok</a>
+              </div>
+              <p class="hint">Login dengan akun toko lalu izinkan; toko langsung muncul di sini. Satu login TikTok membawa semua tokonya. Toko Shopee berikutnya: pilih ganti akun di halaman login Shopee, atau login dengan akun utama untuk semua toko sekaligus.</p>
+            </div>
+          </section>
           <details class="card setup" id="shopSetup" hidden>
-            <summary>Alamat untuk Shopee Console</summary>
+            <summary>Alamat untuk pengaturan app Shopee dan TikTok</summary>
             <div class="setup-in">
-              <p class="hint">Redirect URL Domain dan Live Push callback URL di pengaturan app Shopee harus sama persis dengan ini.</p>
-              <dl class="kv">
-                <div><dt>Redirect URL</dt><dd class="copy" id="redirectUrl"></dd></div>
-                <div><dt>Push callback URL</dt><dd class="copy" id="pushUrl"></dd></div>
-              </dl>
+              <p class="hint">Isi persis seperti ini di Shopee Open Platform Console dan TikTok Shop Partner Center.</p>
+              <dl class="kv" id="setupUrls"></dl>
             </div>
           </details>
           <section class="card" aria-labelledby="oTitle">
             <div class="card-h"><h2 id="oTitle">Daftar pesanan</h2><span class="hint" id="oCount"></span></div>
             <form class="filters" id="orderFilter">
+              <div class="field shopsel" id="orderShopWrap" hidden>
+                <label for="orderShop">Toko</label>
+                <select id="orderShop"><option value="">Semua toko</option></select>
+              </div>
               <div class="chips" role="group" aria-label="Saring status">
                 <button type="button" class="chipbtn" data-status="" aria-pressed="true">Semua</button>
                 <button type="button" class="chipbtn" data-status="READY_TO_SHIP" aria-pressed="false">Perlu dikirim</button>
@@ -582,7 +603,7 @@
                 <button type="submit" class="btn">Cari</button>
               </div>
             </form>
-            <div class="table-wrap" tabindex="0" role="region" aria-label="Tabel pesanan Shopee">
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Tabel pesanan">
               <table class="orders stacked">
                 <thead><tr><th scope="col">No. pesanan</th><th scope="col">Dibuat</th><th scope="col">Status</th><th scope="col">Produk</th><th scope="col" class="num">Total</th><th scope="col">Kurir dan resi</th></tr></thead>
                 <tbody id="orders"></tbody>
@@ -796,7 +817,7 @@ function confirmAction(title, body, okLabel) {
 }
 
 // Halaman dipilih lewat hash (#live, #pesanan, #laporan, #akun), jadi tombol Kembali dan tautan langsung tetap jalan.
-const VIEWS = {live: "Pantau live", pesanan: "Pesanan Shopee", laporan: "Laporan", akun: "Akun"};
+const VIEWS = {live: "Pantau live", pesanan: "Toko dan pesanan", laporan: "Laporan", akun: "Akun"};
 const ALIAS = {toko: "pesanan", antrian: "live", komentar: "live", ucapan: "live"};
 function currentView() {
   const h = location.hash.slice(1);
@@ -1035,13 +1056,19 @@ const ORDER_STATUS = {UNPAID: ["belum dibayar", ""], READY_TO_SHIP: ["perlu diki
   IN_CANCEL: ["proses batal", "bad"], CANCELLED: ["batal", "bad"], TO_RETURN: ["retur", "bad"]};
 const dateTime = (iso) => iso ? new Date(iso).toLocaleString("id-ID", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: TZ}) : "-";
 
+const PLATFORM = {shopee: "Shopee", tiktok: "TikTok"};
+const TT_RAW = {ON_HOLD: "ditahan TikTok, belum bisa dikirim", AWAITING_COLLECTION: "menunggu dijemput kurir",
+  PARTIALLY_SHIPPING: "sebagian dikirim"};
 function orderRow(o) {
   const items = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.variant ? " (" + i.variant + ")" : ""}`).join(", ");
+  const where = PLATFORM[o.platform] + (o.shop_name ? " · " + o.shop_name : "");
   return el("tr", {},
-    el("td", {class: "sn", "data-label": "No. pesanan", textContent: o.order_sn}),
+    el("td", {class: "sn", "data-label": "No. pesanan"}, el("div", {}, el("p", {textContent: o.order_sn}),
+      el("p", {class: "note", textContent: where}))),
     el("td", {"data-label": "Dibuat"}, el("div", {}, el("time", {dateTime: o.create_time, textContent: dateTime(o.create_time)}),
       o.status === "READY_TO_SHIP" && o.ship_by_date ? el("p", {class: "note", textContent: "Kirim sebelum " + dateTime(o.ship_by_date)}) : null)),
     el("td", {"data-label": "Status"}, el("div", {}, chip(ORDER_STATUS[o.status] || [o.status || "-", ""]),
+      o.platform === "tiktok" && TT_RAW[o.raw_status] ? el("p", {class: "note", textContent: TT_RAW[o.raw_status]}) : null,
       o.cod ? el("p", {class: "note", textContent: "COD"}) : null)),
     el("td", {class: "items", "data-label": "Produk", textContent: items || "-"}),
     el("td", {class: "num", "data-label": "Total", textContent: fmtRp(o.total_amount)}),
@@ -1053,47 +1080,108 @@ async function loadOrders() {
   const st = $("oState");
   const params = new URLSearchParams({limit: "200"});
   if (ui.orderStatus) params.set("status", ui.orderStatus);
+  const sel = $("orderShop").value;
+  if (sel) { const [pf, id] = sel.split(":"); params.set("platform", pf); params.set("shop", id); }
   if ($("orderQ").value.trim()) params.set("q", $("orderQ").value.trim());
   try {
     const rows = await api("/api/orders?" + params);
     $("orders").replaceChildren(...rows.map(orderRow));
     st.className = "empty"; st.hidden = rows.length > 0;
     $("oCount").textContent = rows.length ? `${fmtNum(rows.length)} pesanan${rows.length >= 200 ? " terbaru" : ""}` : "";
-    st.textContent = params.has("status") || params.has("q") ? "Tidak ada pesanan yang cocok dengan filter ini."
+    st.textContent = params.has("status") || params.has("q") || params.has("shop") ? "Tidak ada pesanan yang cocok dengan filter ini."
       : "Belum ada pesanan. Pesanan muncul setelah toko terhubung dan sinkron pertama selesai.";
   } catch (e) {
     if (e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat pesanan: " + e.message; }
   }
 }
 
+const SHOP_STATUS = {terhubung: ["terhubung", "ok"], perlu_login: ["perlu login ulang", "warn"], diputus: ["diputus", "bad"]};
+function shopItem(sh) {
+  const isOwner = ui.me?.role === "pemilik";
+  const label = sh.name || `Toko ${sh.shop_id}`;
+  const ok = sh.status === "terhubung";
+  const sync = sh.last_sync_at ? `sinkron ${dateTime(sh.last_sync_at)}${sh.last_sync_count != null ? ", " + fmtNum(sh.last_sync_count) + " pesanan berubah" : ""}`
+    : (ok ? "sinkron pertama berjalan" : "");
+  return el("li", {class: "urow" + (ok ? "" : " off")},
+    el("span", {class: "ini", "aria-hidden": "true", textContent: sh.platform === "tiktok" ? "TT" : "SP"}),
+    el("div", {class: "body"},
+      el("div", {class: "who"}, el("b", {textContent: label}), chip([PLATFORM[sh.platform], ""]),
+        chip(SHOP_STATUS[sh.status] || [sh.status, ""]), sh.is_live ? chip(["toko live", "info"]) : null),
+      el("p", {class: "note", textContent: [`Shop ID ${sh.shop_id}`, sync].filter(Boolean).join(" · ")}),
+      sh.last_error ? el("p", {class: "note error", textContent: sh.last_error}) : null),
+    el("div", {class: "row"},
+      ok ? el("button", {type: "button", class: "btn", "data-sync": sh.id, "aria-label": `Sinkron ${label}`}, el("span", {textContent: "Sinkron"})) : null,
+      isOwner && !ok ? el("a", {class: "btn primary", href: `/${sh.platform}/connect`, textContent: "Hubungkan ulang", "aria-label": `Hubungkan ulang ${label}`}) : null,
+      isOwner ? el("button", {type: "button", class: "btn", "data-drop": sh.id, "data-name": label, textContent: "Putuskan", "aria-label": `Putuskan ${label}`}) : null));
+}
+
 async function loadShop() {
   let s;
-  try { s = await api("/api/shopee/status"); }
-  catch (e) { if (e.status !== 401) { $("shopState").className = "sub error"; $("shopState").textContent = "Gagal memuat status toko: " + e.message; } return; }
+  try { s = await api("/api/shops"); }
+  catch (e) { if (e.status !== 401) { $("shopState").className = "sub error"; $("shopState").textContent = "Gagal memuat toko: " + e.message; } return; }
+  ui.shops = s.shops;
   const o = s.orders || {};
   const toShip = (o.counts?.READY_TO_SHIP || 0);
   setCount("ship", toShip);
   const isOwner = ui.me?.role === "pemilik";
-  $("connectBtn").hidden = !s.configured || !isOwner;
-  $("connectBtn").textContent = s.connected ? "Hubungkan ulang" : "Hubungkan toko Shopee";
-  $("connectBtn").classList.toggle("primary", s.configured && !s.connected);
-  $("syncBtn").disabled = !s.connected;
-  $("shopSetup").hidden = !s.configured;
-  $("redirectUrl").textContent = s.redirect_url; $("pushUrl").textContent = s.push_url;
+  const anyConfigured = s.shopee.configured || s.tiktok.configured;
+  $("connectShopee").hidden = !s.shopee.configured || !isOwner;
+  $("connectTiktok").hidden = !s.tiktok.configured || !isOwner;
+  const live = s.shops.filter((x) => x.status === "terhubung");
+  $("connectShopee").classList.toggle("primary", !s.shops.length);
+  $("connectTiktok").classList.toggle("primary", !s.shops.length);
+  $("syncBtn").disabled = !live.length;
+  $("syncBtn").classList.toggle("primary", !!s.shops.length);
+  $("shops").replaceChildren(...s.shops.map(shopItem));
+  $("sCount").textContent = s.shops.length ? `${fmtNum(s.shops.length)} toko` : "";
+  $("addShop").hidden = !isOwner || !anyConfigured;
+  const ss = $("shopsState");
+  ss.className = "empty"; ss.hidden = s.shops.length > 0;
+  ss.textContent = !anyConfigured ? "Shopee dan TikTok belum dikonfigurasi di server. Isi kunci app di server (lihat deploy/DEPLOY.md), lalu muat ulang halaman ini."
+    : isOwner ? "Belum ada toko. Pilih Hubungkan toko Shopee atau Hubungkan toko TikTok, login dengan akun toko, lalu izinkan."
+    : "Belum ada toko terhubung. Pemilik yang bisa menghubungkan toko.";
+  const urls = [];
+  if (s.shopee.configured) urls.push(["Shopee: Redirect URL", s.shopee.redirect_url], ["Shopee: Push callback URL", s.shopee.push_url]);
+  if (s.tiktok.configured) urls.push(["TikTok: Redirect URL", s.tiktok.redirect_url], ["TikTok: Webhook URL", s.tiktok.webhook_url]);
+  $("setupUrls").replaceChildren(...urls.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {class: "copy", textContent: v}))));
+  $("shopSetup").hidden = !isOwner || !urls.length;
+  const sel = $("orderShop"), keep = sel.value;
+  sel.replaceChildren(el("option", {value: "", textContent: "Semua toko"}),
+    ...s.shops.map((x) => el("option", {value: `${x.platform}:${x.shop_id}`, textContent: `${x.name || x.shop_id} (${PLATFORM[x.platform]})`})));
+  sel.value = [...sel.options].some((op) => op.value === keep) ? keep : "";
+  $("orderShopWrap").hidden = s.shops.length < 2;
   const st = $("shopState");
-  st.className = "sub";
-  if (!s.configured) st.textContent = "Shopee belum dikonfigurasi di server. Isi SHOPEE_PARTNER_ID dan partner_key (lihat deploy/DEPLOY.md), lalu muat ulang halaman ini.";
-  else if (!s.connected) st.textContent = isOwner ? "App Shopee siap. Pilih Hubungkan toko Shopee, lalu login dengan akun toko dan izinkan aksesnya."
-    : "Toko belum terhubung. Pemilik yang bisa menghubungkan toko dari halaman ini.";
-  else if (o.last_error) { st.className = "sub error"; st.textContent = "Sinkron terakhir gagal: " + o.last_error; }
-  else st.textContent = o.last_run ? `Sinkron otomatis tiap ${Math.round(o.interval_sec / 60)} menit. Terakhir pukul ${clock(o.last_run)} WIB.` : "Sinkron pertama sedang berjalan.";
-  const facts = s.configured ? [["Status", s.connected ? "Terhubung" : "Belum terhubung"], ["Shop ID", s.shop_id ?? "-"],
-    ["Mode", s.sandbox ? "Sandbox (uji)" : "Live"], ["Perlu dikirim", fmtNum(toShip)],
-    ["Notifikasi Shopee terakhir", s.last_push ? dateTime(s.last_push.at) : "belum ada"]] : [];
+  const bad = s.shops.filter((x) => x.status !== "terhubung" || x.last_error);
+  st.className = bad.length ? "sub error" : "sub";
+  st.textContent = !s.shops.length ? "Pesanan dari semua toko Shopee dan TikTok tampil di sini setelah toko terhubung."
+    : bad.length ? `${bad.length} toko perlu dicek. Lihat keterangan di daftar toko.`
+    : `Pesanan semua toko disinkron otomatis tiap ${Math.round((o.interval_sec || 300) / 60)} menit${o.last_run ? ", terakhir pukul " + clock(o.last_run) + " WIB" : ""}.`;
+  const facts = s.shops.length ? [["Toko terhubung", fmtNum(live.length)], ["Perlu dikirim", fmtNum(toShip)],
+    ["Notifikasi terakhir", s.last_event ? `${PLATFORM[s.last_event.platform]}, ${dateTime(s.last_event.at)}` : "belum ada"]] : [];
   $("shopFacts").replaceChildren(...facts.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: String(v)}))));
   $("shopFacts").hidden = !facts.length;
 }
 
+$("shops").addEventListener("click", async (e) => {
+  const sb = e.target.closest("[data-sync]");
+  if (sb) {
+    await busy(sb, "Menyinkron...", async () => {
+      const r = await api(`/api/shops/${sb.dataset.sync}/sync`, {method: "POST"});
+      announce(`Sinkron selesai, ${r.changed} pesanan diperbarui.`);
+      return true;
+    });
+    await Promise.all([loadShop(), loadOrders()]);
+    return;
+  }
+  const db = e.target.closest("[data-drop]");
+  if (!db) return;
+  const name = db.dataset.name;
+  if (!await confirmAction(`Putuskan ${name}?`, "Token toko ini dihapus dari server dan pesanannya berhenti disinkron. Pesanan yang sudah tersimpan tetap ada. Untuk mencabut izin sepenuhnya, hapus juga app ini di Seller Center.", "Putuskan")) return;
+  try { await api(`/api/shops/${db.dataset.drop}`, {method: "DELETE"}); announce(`${name} diputus.`); }
+  catch (e2) { if (e2.status !== 401) notify("Gagal memutus toko: " + e2.message); }
+  await loadShop();
+});
+$("orderShop").addEventListener("change", () => loadOrders());
 $("orderFilter").addEventListener("submit", (e) => { e.preventDefault(); loadOrders(); });
 $("orderFilter").addEventListener("click", (e) => {
   const b = e.target.closest(".chipbtn"); if (!b) return;
@@ -1104,17 +1192,19 @@ $("orderFilter").addEventListener("click", (e) => {
 $("syncBtn").onclick = () => busy($("syncBtn"), "Menyinkron...", async () => {
   try {
     const r = await api("/api/orders/sync", {method: "POST"});
-    announce(`Sinkron selesai, ${r.changed} pesanan diperbarui.`);
+    if (r.errors?.length) notify("Sebagian toko gagal disinkron: " + r.errors.join("; "));
+    else announce(`Sinkron selesai, ${r.changed} pesanan diperbarui.`);
   } catch (e) { if (e.status !== 401) notify("Sinkron gagal: " + e.message); }
   await Promise.all([loadShop(), loadOrders()]);
   return true;
 });
 function shopFromUrl() {
   const p = new URLSearchParams(location.search);
-  const r = p.get("shopee");
+  const r = p.get("toko");
   if (!r) return;
-  if (r === "terhubung") notify("Toko Shopee terhubung. Pesanan sedang disinkronkan.", "info");
-  else notify("Gagal menghubungkan toko Shopee: " + (p.get("pesan") || "alasan tidak diketahui"));
+  const pf = PLATFORM[p.get("platform")] || "marketplace";
+  if (r === "terhubung") notify(`Toko ${pf} terhubung: ${p.get("pesan") || ""}. Pesanan sedang disinkron.`, "info");
+  else notify(`Gagal menghubungkan toko ${pf}: ` + (p.get("pesan") || "alasan tidak diketahui"));
   history.replaceState(null, "", location.pathname + location.hash);
 }
 async function startShop() {

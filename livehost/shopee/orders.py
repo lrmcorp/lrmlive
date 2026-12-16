@@ -34,7 +34,17 @@ def _ts(v) -> datetime | None:
     return datetime.fromtimestamp(int(v), timezone.utc) if v else None
 
 
-def upsert_orders(sm, details: list[dict]) -> list[Order]:
+def mark_event(sm, event_id: int | None, err: str | None) -> None:
+    if not event_id:
+        return
+    with sm() as s:
+        ev = s.get(PushEvent, event_id)
+        if ev:
+            ev.handled_at, ev.error = utcnow(), err
+            s.commit()
+
+
+def upsert_orders(sm, details: list[dict], shop_id: int | str | None = None) -> list[Order]:
     """Simpan hasil get_order_detail. Resi yang sudah tersimpan tidak dihapus."""
     now = utcnow()
     saved = []
@@ -47,6 +57,9 @@ def upsert_orders(sm, details: list[dict]) -> list[Order]:
             row.ship_by_date = _ts(o.get("ship_by_date")) or row.ship_by_date
             row.total_amount = float(o.get("total_amount", row.total_amount or 0) or 0)
             row.status = o.get("order_status", row.status or "")
+            row.raw_status, row.order_id, row.platform = row.status, o["order_sn"], "shopee"
+            if shop_id:
+                row.shop_id = str(shop_id)
             row.currency = o.get("currency", row.currency)
             row.cod = o.get("cod", row.cod)
             row.buyer_username = o.get("buyer_username", row.buyer_username)
@@ -74,6 +87,7 @@ class OrderSyncJob:
         self.last_run: datetime | None = None
         self.last_error: str | None = None
         self.last_count = 0
+        self.last_exc: Exception | None = None
         self._lock = asyncio.Lock()
 
     def connected(self) -> bool:
@@ -83,12 +97,12 @@ class OrderSyncJob:
         async with self._lock:
             try:
                 n = await self._sync()
-                self.last_error = None
+                self.last_error = self.last_exc = None
                 self.last_count = n
                 return n
             except Exception as e:  # noqa: BLE001 - dicatat dan ditampilkan di dashboard
-                self.last_error = str(e)
-                log.warning("Sinkron pesanan gagal: %s", e)
+                self.last_error, self.last_exc = str(e), e
+                log.warning("Sinkron pesanan Shopee gagal: %s", e)
                 return 0
             finally:
                 self.last_run = utcnow()
@@ -117,7 +131,7 @@ class OrderSyncJob:
     async def refresh_orders(self, sns: list[str]) -> None:
         for i in range(0, len(sns), 50):
             det = await self.client.get_order_detail(sns[i:i + 50])
-            upsert_orders(self.sm, det.get("order_list", []))
+            upsert_orders(self.sm, det.get("order_list", []), self.client.shop_id)
 
     async def fill_tracking(self, limit: int = 50) -> None:
         with self.sm() as s:
@@ -157,11 +171,7 @@ class OrderSyncJob:
         except Exception as e:  # noqa: BLE001
             err = str(e)
             log.warning("Push %s gagal diproses: %s", code, e)
-        with self.sm() as s:
-            ev = s.get(PushEvent, event_id)
-            if ev:
-                ev.handled_at, ev.error = utcnow(), err
-                s.commit()
+        mark_event(self.sm, event_id, err)
 
     async def run_forever(self) -> None:
         while True:

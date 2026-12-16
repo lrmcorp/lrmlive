@@ -37,7 +37,8 @@ jobs:
 
   deploy:
     needs: validate
-    if: ${{ vars.VPS_DEPLOY_ENABLED == 'true' }}
+    # Jalan begitu secret VPS_SSH_KEY ada. Set variable VPS_DEPLOY_ENABLED=false untuk menahan deploy.
+    if: ${{ vars.VPS_DEPLOY_ENABLED != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: production
@@ -46,11 +47,19 @@ jobs:
       LRMLIVE_DOMAIN: ${{ vars.LRMLIVE_DOMAIN || 'live.hasseedev.com' }}
     steps:
       - uses: actions/checkout@v5
-      - name: Prepare pinned SSH identity
+      - name: Check SSH key
+        id: key
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
-          test -n "$VPS_SSH_KEY" || { echo "::error::Secret VPS_SSH_KEY belum diisi (lihat deploy/DEPLOY.md)"; exit 1; }
+          if [ -n "$VPS_SSH_KEY" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Secret VPS_SSH_KEY belum ada di repo ini, deploy dilewati (lihat deploy/DEPLOY.md)."; fi
+
+      - name: Prepare pinned SSH identity
+        if: steps.key.outputs.ready == 'true'
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
           install -m 700 -d "$HOME/.ssh"
           printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/lrmlive_vps"
           cp deploy/known_hosts "$HOME/.ssh/known_hosts"
@@ -58,19 +67,17 @@ jobs:
           ssh-keygen -F 43.152.240.47 -f "$HOME/.ssh/known_hosts" >/dev/null
           echo "SSH=ssh -i $HOME/.ssh/lrmlive_vps -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
 
-      - name: Upload exact commit
+      # Server memakai checkout git yang sama dengan update otomatis (deploy/vps-auto-update.sh).
+      - name: Update checkout on the server
+        if: steps.key.outputs.ready == 'true'
         run: |
-          printf '%s\n' "$GITHUB_SHA" > .deploy-revision
-          $SSH "$VPS" 'mkdir -p ~/lrmlive'
-          rsync -az --delete -e "$SSH" \
-            --exclude='.git/' --exclude='.venv/' --exclude='data/' --exclude='tests/' --exclude='docs/' \
-            --exclude='anti-slop/' --exclude='shots/' --exclude='.env*' \
-            --exclude='deploy/.env' --exclude='deploy/secrets/' \
-            ./ "$VPS":~/lrmlive/
+          $SSH "$VPS" 'set -e
+            [ -d ~/lrmlive/.git ] || git clone -q https://github.com/lrmcorp/lrmlive.git ~/lrmlive
+            cd ~/lrmlive && git fetch -q origin main && git merge -q --ff-only origin/main
+            git log -1 --format="server di %h %s"'
 
-      # Setiap nilai dikirim lewat stdin, bukan argumen perintah, supaya tidak terlihat di daftar proses server.
-      # Secret yang kosong dilewati: file lama di server tetap dipakai.
       - name: Write secrets on the server
+        if: steps.key.outputs.ready == 'true'
         env:
           SHOPEE_PARTNER_KEY: ${{ secrets.SHOPEE_PARTNER_KEY }}
           TOKEN_ENC_KEY: ${{ secrets.LRMLIVE_TOKEN_ENC_KEY }}
@@ -97,42 +104,29 @@ jobs:
           put tiktok_app_key      "$TIKTOK_APP_KEY"
           put tiktok_app_secret   "$TIKTOK_APP_SECRET"
           put tiktok_service_id   "$TIKTOK_SERVICE_ID"
-          # Compose menolak jalan kalau file secret yang dirujuk tidak ada. Yang wajib dicek di sini.
-          $SSH "$VPS" 'cd ~/lrmlive/deploy/secrets && missing="" \
-            && for f in token_enc_key admin_password_hash session_secret db_password; do test -s "$f" || missing="$missing $f"; done \
-            && touch shopee_partner_key anthropic_api_key \
-            && if [ -n "$missing" ]; then echo "Secret wajib belum ada di server:$missing"; exit 1; fi'
 
       # Konfigurasi yang bukan rahasia (partner_id, shop_id, redirect URL, dll.) dari GitHub Variables.
       - name: Write deploy/.env
+        if: steps.key.outputs.ready == 'true' && vars.LRMLIVE_APP_ENV != ''
         env:
           APP_ENV: ${{ vars.LRMLIVE_APP_ENV }}
         run: printf '%s\n' "$APP_ENV" | $SSH "$VPS" 'umask 077 && cat > ~/lrmlive/deploy/.env'
 
+      # Secret yang belum pernah diisi dibuat acak di server. server-deploy.sh juga memasang situs Caddy
+      # dan update otomatis kalau belum ada.
       - name: Build, start and verify on the server
-        run: |
-          $SSH "$VPS" "
-            set -e
-            cd ~/lrmlive
-            test \"\$(cat .deploy-revision)\" = '$GITHUB_SHA'
-            sudo -n docker network inspect lnint-edge >/dev/null 2>&1 || sudo -n docker network create lnint-edge
-            sudo -n docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
-            state=starting
-            for i in \$(seq 1 40); do
-              state=\$(sudo -n docker inspect --format '{{.State.Health.Status}}' \$(sudo -n docker compose -f deploy/docker-compose.yml ps -q app))
-              [ \"\$state\" = healthy ] && break
-              sleep 3
-            done
-            echo \"container health: \$state\"
-            [ \"\$state\" = healthy ] || { sudo -n docker compose -f deploy/docker-compose.yml logs --tail 60 app; exit 1; }
-            sudo -n docker image prune -f >/dev/null"
+        if: steps.key.outputs.ready == 'true'
+        run: $SSH "$VPS" 'sudo -n env LRMLIVE_SHOW_PASSWORD=0 bash ~/lrmlive/deploy/server-deploy.sh'
 
-      # Gagal sampai lrmcorp/ln men-deploy situs Caddy untuk domain ini dan DNS-nya sudah mengarah ke VPS.
-      # Container-nya sendiri sudah dicek sehat di langkah sebelumnya.
+      # Alamat cadangan sslip.io tidak butuh record DNS, jadi bisa dibuka sebelum live.hasseedev.com siap.
       - name: Verify public HTTPS
+        if: steps.key.outputs.ready == 'true'
         run: |
-          curl -fsS --connect-timeout 5 --max-time 12 --retry 8 --retry-delay 5 --retry-all-errors \
-            "https://$LRMLIVE_DOMAIN/api/me" | grep -q '"logged_in"'
+          check() { curl -fsS --connect-timeout 5 --max-time 12 --retry 6 --retry-delay 5 --retry-all-errors "https://$1/api/me" | grep -q '"logged_in"'; }
+          if check "$LRMLIVE_DOMAIN"; then echo "online: https://$LRMLIVE_DOMAIN"
+          elif check live.43.152.240.47.sslip.io; then
+            echo "::warning::$LRMLIVE_DOMAIN belum bisa dibuka (cek record DNS). Sementara online di https://live.43.152.240.47.sslip.io"
+          else echo "::error::Belum bisa dibuka dari luar. Lihat laporan server-deploy di langkah sebelumnya."; exit 1; fi
 
       - name: Remove SSH key from runner
         if: always()

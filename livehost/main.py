@@ -7,6 +7,7 @@
   python -m livehost.main report <session_id>
   python -m livehost.main add-human-session --start ... --end ...
   python -m livehost.main gen-key | hash-password | shopee-auth-url | shopee-auth <code>
+  python -m livehost.main reset-password <username>   # lupa password akun dashboard
 """
 
 from __future__ import annotations
@@ -85,7 +86,7 @@ async def cmd_demo(args) -> None:
     if not s.admin_password_hash:
         pw = secrets.token_urlsafe(8)
         os.environ["ADMIN_PASSWORD_HASH"] = hash_password(pw)
-        print(f"\n  Password dashboard demo: {pw}\n")
+        print(f"\n  Login dashboard demo: nama pengguna admin, password {pw}\n")
     sm = make_sessionmaker(s.database_url)
     seed_demo_kb(sm)
     live = MockLive(comment_rate_per_min=args.rate, time_scale=s.time_scale)
@@ -206,6 +207,31 @@ def cmd_add_human(args) -> None:
     print(f"Sesi manusia tercatat: {sid}")
 
 
+def cmd_reset_password(args) -> None:
+    from sqlalchemy import select
+
+    from .dashboard.app import hash_password
+    from .db import AdminUser, AuditLog
+
+    sm = make_sessionmaker(load_settings().database_url)
+    with sm() as s:
+        u = s.scalars(select(AdminUser).where(AdminUser.username == args.username.strip().lower())).first()
+        if u is None:
+            names = ", ".join(s.scalars(select(AdminUser.username))) or "belum ada"
+            sys.exit(f"Akun {args.username} tidak ada. Akun yang ada: {names}")
+        pw = getpass.getpass(f"Password baru untuk {u.username}: ")
+        if len(pw) < 10:
+            sys.exit("Minimal 10 karakter")
+        if getpass.getpass("Ulangi: ") != pw:
+            sys.exit("Password tidak sama")
+        u.password_hash = hash_password(pw)
+        u.pw_version += 1
+        u.active = True
+        s.add(AuditLog(username="server", action="reset password", detail=f"{u.username} lewat terminal"))
+        s.commit()
+    print(f"Password {u.username} diganti dan akunnya aktif. Login lama akun ini sudah keluar.")
+
+
 async def cmd_auth_url(args) -> None:
     s = load_settings()
     print(make_shopee(s).auth_url(s.shopee_redirect_url))
@@ -241,6 +267,8 @@ def main(argv: list[str] | None = None) -> None:
     h.add_argument("--metrics", help='JSON, mis. {"gmv": 1500000, "viewers": 320}')
     sub.add_parser("gen-key")
     sub.add_parser("hash-password")
+    rpw = sub.add_parser("reset-password", help="ganti password akun dashboard tanpa login, mis. saat lupa")
+    rpw.add_argument("username")
     sub.add_parser("shopee-auth-url")
     a = sub.add_parser("shopee-auth")
     a.add_argument("code")
@@ -258,6 +286,8 @@ def main(argv: list[str] | None = None) -> None:
         if len(pw) < 10:
             sys.exit("Minimal 10 karakter")
         print(hash_password(pw))
+    elif args.cmd == "reset-password":
+        cmd_reset_password(args)
     elif args.cmd == "report":
         cmd_report(args)
     elif args.cmd == "add-human-session":

@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from ..db import Comment, LiveSession, Order, PushEvent, Utterance
+from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, utcnow
 from ..reports import compare, hours_csv, session_report
 
 STATIC = Path(__file__).parent / "static"
@@ -53,7 +53,48 @@ def check_token(secret: str, token: str | None) -> bool:
         return False
     exp, sig = token.split(".", 1)
     good = hmac.new(secret.encode(), exp.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, good) and int(exp) > time.time()
+    return hmac.compare_digest(sig, good) and exp.isdigit() and int(exp) > time.time()
+
+
+def make_user_token(secret: str, uid: int, pw_version: int, ttl: int = 12 * 3600) -> str:
+    body = f"{uid}.{pw_version}.{int(time.time()) + ttl}"
+    return body + "." + hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
+
+
+def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
+    """(user id, pw_version) kalau tanda tangan cocok dan belum kedaluwarsa."""
+    parts = (token or "").split(".")
+    if len(parts) != 4 or not all(p.isdigit() for p in parts[:3]):
+        return None
+    body = ".".join(parts[:3])
+    good = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(parts[3], good) or int(parts[2]) <= time.time():
+        return None
+    return int(parts[0]), int(parts[1])
+
+
+ROLES = {"pemilik": "Pemilik", "admin": "Admin piket"}
+USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
+# Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
+_DUMMY_HASH = hash_password(secrets.token_hex(8))
+
+
+def user_out(u: AdminUser) -> dict:
+    return {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "role_label": ROLES.get(u.role, u.role),
+            "active": u.active, "created_at": u.created_at.isoformat() if u.created_at else None,
+            "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
+
+
+def bootstrap_owner(sm, password_hash: str | None) -> None:
+    """Database baru: akun pertama "admin" (pemilik) memakai password admin yang sudah ada di server."""
+    with sm() as s:
+        if s.scalars(select(AdminUser).limit(1)).first():
+            return
+        if not password_hash:
+            raise RuntimeError("Belum ada akun dashboard dan ADMIN_PASSWORD_HASH belum di-set. "
+                               "Buat dengan: python -m livehost.main hash-password")
+        s.add(AdminUser(username="admin", name="Admin", role="pemilik", password_hash=password_hash))
+        s.commit()
 
 
 @dataclass
@@ -67,7 +108,22 @@ class Ctx:
 
 
 class LoginIn(BaseModel):
+    username: str = "admin"
     password: str
+
+
+class UserIn(BaseModel):
+    username: str
+    name: str
+    role: str = "admin"
+    password: str
+
+
+class UserPatch(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    active: bool | None = None
+    password: str | None = None
 
 
 class PasswordIn(BaseModel):
@@ -91,24 +147,38 @@ class BanIn(BaseModel):
 def create_app(ctx: Ctx) -> FastAPI:
     app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None)
     secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
-    # Password yang diganti dari dashboard disimpan di volume data dan menimpa secret admin_password_hash.
+    # Server lama menyimpan password yang diganti dari dashboard di file ini; dipakai sekali untuk akun pertama.
     pw_file = Path(ctx.settings.data_dir) / "secrets" / "admin_password_hash"
-    pw = {"hash": pw_file.read_text().strip() if pw_file.exists() else ctx.settings.admin_password_hash}
-    pw_hash = pw["hash"]
-    if not pw_hash:
-        raise RuntimeError("ADMIN_PASSWORD_HASH belum di-set. Buat dengan: python -m livehost.main hash-password")
+    bootstrap_owner(ctx.sm, pw_file.read_text().strip() if pw_file.exists() else ctx.settings.admin_password_hash)
 
-    def session_key() -> str:
-        # Kunci sesi ikut berubah saat password diganti, jadi semua login lama otomatis keluar.
-        return secret + "|" + pw["hash"][-16:]
+    def audit(user: AdminUser | str, action: str, detail: str = "") -> None:
+        with ctx.sm() as s:
+            s.add(AuditLog(username=user if isinstance(user, str) else user.username, action=action, detail=detail[:500]))
+            s.commit()
 
-    def set_session(response: Response) -> None:
-        response.set_cookie(COOKIE, make_token(session_key()), httponly=True, samesite="strict",
+    def set_session(response: Response, u: AdminUser) -> None:
+        response.set_cookie(COOKIE, make_user_token(secret, u.id, u.pw_version), httponly=True, samesite="strict",
                             secure=os.environ.get("COOKIE_SECURE", "1") == "1")
 
-    def auth(request: Request) -> None:
-        if not check_token(session_key(), request.cookies.get(COOKIE)):
+    def user_from(token: str | None) -> AdminUser | None:
+        got = read_user_token(secret, token)
+        if not got:
+            return None
+        with ctx.sm() as s:
+            u = s.get(AdminUser, got[0])
+        # Akun dinonaktifkan atau password diganti: token lama ditolak.
+        return u if u and u.active and u.pw_version == got[1] else None
+
+    def auth(request: Request) -> AdminUser:
+        u = user_from(request.cookies.get(COOKIE))
+        if u is None:
             raise HTTPException(401, "Belum login")
+        return u
+
+    def owner(u: AdminUser = Depends(auth)) -> AdminUser:
+        if u.role != "pemilik":
+            raise HTTPException(403, "Hanya pemilik yang bisa melakukan ini")
+        return u
 
     def orch():
         if ctx.orchestrator is None:
@@ -123,40 +193,118 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.post("/api/login")
     def login(body: LoginIn, response: Response):
-        if not verify_password(body.password, pw["hash"]):
-            time.sleep(1)
-            raise HTTPException(401, "Password salah")
-        set_session(response)
-        return {"ok": True}
+        username = body.username.strip().lower() or "admin"
+        with ctx.sm() as s:
+            u = s.scalars(select(AdminUser).where(AdminUser.username == username)).first()
+            ok = verify_password(body.password, u.password_hash if u else _DUMMY_HASH) and u is not None and u.active
+            if not ok:
+                time.sleep(1)
+                raise HTTPException(401, "Nama pengguna atau password salah")
+            u.last_login_at = utcnow()
+            s.commit()
+        set_session(response, u)
+        audit(u, "login")
+        return {"ok": True, "user": user_out(u)}
 
-    @app.post("/api/password", dependencies=[Depends(auth)])
-    def change_password(body: PasswordIn, response: Response):
-        if not verify_password(body.current, pw["hash"]):
+    @app.post("/api/password")
+    def change_password(body: PasswordIn, response: Response, me: AdminUser = Depends(auth)):
+        if not verify_password(body.current, me.password_hash):
             time.sleep(1)
             raise HTTPException(400, "Password lama salah")
-        if len(body.new) < 10:
-            raise HTTPException(400, "Password baru minimal 10 karakter")
+        check_new_password(body.new)
         if body.new == body.current:
             raise HTTPException(400, "Password baru harus berbeda dari yang lama")
-        new_hash = hash_password(body.new)
-        pw_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = pw_file.with_suffix(".tmp")
-        tmp.write_text(new_hash)
-        tmp.chmod(0o600)
-        tmp.replace(pw_file)
-        pw["hash"] = new_hash
-        set_session(response)  # login yang dipakai sekarang tetap jalan, yang lain keluar
+        with ctx.sm() as s:
+            u = s.get(AdminUser, me.id)
+            u.password_hash = hash_password(body.new)
+            u.pw_version += 1
+            s.commit()
+        set_session(response, u)  # login yang dipakai sekarang tetap jalan, yang lain keluar
+        audit(me, "ganti password")
         return {"ok": True}
 
     @app.get("/api/me")
-    def me(request: Request):
+    def whoami(request: Request):
         # Tanpa auth: halaman memakai ini untuk memilih layar login tanpa memicu error 401 di konsol.
-        return {"logged_in": check_token(session_key(), request.cookies.get(COOKIE))}
+        u = user_from(request.cookies.get(COOKIE))
+        return {"logged_in": u is not None, "user": user_out(u) if u else None}
 
     @app.post("/api/logout")
     def logout(response: Response):
         response.delete_cookie(COOKIE)
         return {"ok": True}
+
+    def check_new_password(pw: str) -> None:
+        if len(pw) < 10:
+            raise HTTPException(400, "Password minimal 10 karakter")
+
+    def check_role(role: str) -> None:
+        if role not in ROLES:
+            raise HTTPException(400, "Peran harus pemilik atau admin")
+
+    @app.get("/api/users")
+    def users(_: AdminUser = Depends(owner)):
+        with ctx.sm() as s:
+            return [user_out(u) for u in s.scalars(select(AdminUser).order_by(AdminUser.id))]
+
+    @app.post("/api/users", status_code=201)
+    def add_user(body: UserIn, me: AdminUser = Depends(owner)):
+        username = body.username.strip().lower()
+        if not (3 <= len(username) <= 40) or not set(username) <= USERNAME_OK:
+            raise HTTPException(400, "Nama pengguna 3 sampai 40 karakter: huruf kecil, angka, titik, strip, atau garis bawah")
+        name = body.name.strip()[:80]
+        if not name:
+            raise HTTPException(400, "Nama tampilan wajib diisi")
+        check_role(body.role)
+        check_new_password(body.password)
+        with ctx.sm() as s:
+            if s.scalars(select(AdminUser).where(AdminUser.username == username)).first():
+                raise HTTPException(409, f"Nama pengguna {username} sudah dipakai")
+            u = AdminUser(username=username, name=name, role=body.role, password_hash=hash_password(body.password))
+            s.add(u)
+            s.commit()
+        audit(me, "tambah akun", f"{username} ({ROLES[body.role]})")
+        return user_out(u)
+
+    @app.patch("/api/users/{uid}")
+    def edit_user(uid: int, body: UserPatch, me: AdminUser = Depends(owner)):
+        with ctx.sm() as s:
+            u = s.get(AdminUser, uid)
+            if u is None:
+                raise HTTPException(404, "Akun tidak ada")
+            changes = []
+            if body.name is not None and body.name.strip() and body.name.strip() != u.name:
+                u.name = body.name.strip()[:80]
+                changes.append("nama")
+            demote = body.role is not None and body.role != u.role
+            disable = body.active is False and u.active
+            if demote:
+                check_role(body.role)
+            if (demote or disable) and u.role == "pemilik":
+                owners = s.scalars(select(AdminUser).where(AdminUser.role == "pemilik", AdminUser.active)).all()
+                if len(owners) <= 1:
+                    raise HTTPException(400, "Harus ada minimal satu pemilik yang aktif")
+            if demote:
+                u.role = body.role
+                changes.append("peran " + ROLES[body.role])
+            if body.active is not None and body.active != u.active:
+                u.active = body.active
+                changes.append("diaktifkan" if body.active else "dinonaktifkan")
+            if body.password:
+                check_new_password(body.password)
+                u.password_hash = hash_password(body.password)
+                u.pw_version += 1
+                changes.append("reset password")
+            s.commit()
+        if changes:
+            audit(me, "ubah akun", f"{u.username}: {', '.join(changes)}")
+        return user_out(u)
+
+    @app.get("/api/audit")
+    def audit_log(limit: int = 100, _: AdminUser = Depends(owner)):
+        with ctx.sm() as s:
+            rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500)))
+            return [{"at": a.at.isoformat(), "username": a.username, "action": a.action, "detail": a.detail} for a in rows]
 
     @app.get("/api/state", dependencies=[Depends(auth)])
     def state():
@@ -188,37 +336,43 @@ def create_app(ctx: Ctx) -> FastAPI:
             return [{"id": u.id, "kind": u.kind, "text": u.text, "fact_ids": u.fact_ids, "comment_id": u.comment_id,
                      "at": u.created_at.isoformat()} for u in rows]
 
-    @app.post("/api/say", dependencies=[Depends(auth)])
-    def say(body: SayIn):
+    @app.post("/api/say")
+    def say(body: SayIn, me: AdminUser = Depends(auth)):
         text = body.text.strip()
         if not text:
             raise HTTPException(400, "Teks kosong")
         orch().say_manual(text, body.comment_id)
+        audit(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
         return {"ok": True}
 
-    @app.post("/api/comments/{cid}/ignore", dependencies=[Depends(auth)])
-    def ignore(cid: int):
+    @app.post("/api/comments/{cid}/ignore")
+    def ignore(cid: int, me: AdminUser = Depends(auth)):
         orch().ignore_comment(cid)
+        audit(me, "abaikan komentar", f"komentar #{cid}")
         return {"ok": True}
 
-    @app.post("/api/ban", dependencies=[Depends(auth)])
-    async def ban(body: BanIn):
+    @app.post("/api/ban")
+    async def ban(body: BanIn, me: AdminUser = Depends(auth)):
         await orch().ban_user(body.user_id)
+        audit(me, "blokir penonton", body.user_id)
         return {"ok": True}
 
-    @app.post("/api/pause", dependencies=[Depends(auth)])
-    def pause():
+    @app.post("/api/pause")
+    def pause(me: AdminUser = Depends(auth)):
         orch().pause()
+        audit(me, "jeda live")
         return {"ok": True}
 
-    @app.post("/api/resume", dependencies=[Depends(auth)])
-    def resume():
+    @app.post("/api/resume")
+    def resume(me: AdminUser = Depends(auth)):
         orch().resume()
+        audit(me, "lanjutkan live")
         return {"ok": True}
 
-    @app.post("/api/emergency-stop", dependencies=[Depends(auth)])
-    async def stop(body: StopIn):
+    @app.post("/api/emergency-stop")
+    async def stop(body: StopIn, me: AdminUser = Depends(auth)):
         await orch().emergency_stop(body.reason or "tombol stop darurat")
+        audit(me, "stop darurat", body.reason or "")
         return {"ok": True}
 
     @app.get("/api/sessions", dependencies=[Depends(auth)])
@@ -281,13 +435,14 @@ def create_app(ctx: Ctx) -> FastAPI:
             out["last_push"] = {"code": last.code, "at": last.received_at.isoformat()} if last else None
         return out
 
-    @app.get("/shopee/connect", dependencies=[Depends(auth)])
-    def shopee_connect():
+    @app.get("/shopee/connect")
+    def shopee_connect(me: AdminUser = Depends(owner)):
         # state ikut di redirect URL dan dicek di callback, karena cookie login (SameSite=Strict)
         # tidak terkirim saat Shopee mengalihkan browser kembali ke sini.
         # Kunci berbeda dari cookie login, supaya state yang ikut terkirim ke Shopee tidak bisa dipakai sebagai sesi.
         state = make_token(state_secret, ttl=900)
         redirect = f"{ctx.settings.shopee_redirect_url}?state={state}"
+        audit(me, "hubungkan toko Shopee")
         return RedirectResponse(shopee().auth_url(redirect), status_code=303)
 
     @app.get("/shopee/callback")
@@ -299,10 +454,10 @@ def create_app(ctx: Ctx) -> FastAPI:
         try:
             await shopee().exchange_code(code, shop_id)
         except Exception as e:  # noqa: BLE001
-            return RedirectResponse(f"/?shopee=gagal&pesan={quote(str(e)[:200])}#toko", status_code=303)
+            return RedirectResponse(f"/?shopee=gagal&pesan={quote(str(e)[:200])}#pesanan", status_code=303)
         if ctx.orders is not None:
             spawn(ctx.orders.run_once())
-        return RedirectResponse("/?shopee=terhubung#toko", status_code=303)
+        return RedirectResponse("/?shopee=terhubung#pesanan", status_code=303)
 
     @app.post("/shopee/push")
     async def shopee_push(request: Request):
@@ -357,7 +512,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        if not check_token(session_key(), websocket.cookies.get(COOKIE)):
+        if user_from(websocket.cookies.get(COOKIE)) is None:
             await websocket.close(code=4401)
             return
         await websocket.accept()

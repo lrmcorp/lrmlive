@@ -21,7 +21,7 @@ pytest                                   # 37 test, termasuk aturan wajib
 ```
 
 Mode demo memakai Shopee tiruan, LLM tiruan berbasis aturan, dan suara/avatar kosong.
-Password dashboard dicetak di terminal. `--llm claude` memakai Claude sungguhan (butuh `ANTHROPIC_API_KEY`).
+Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm claude` memakai Claude sungguhan (butuh `ANTHROPIC_API_KEY`).
 
 ### Struktur
 

@@ -70,6 +70,11 @@ class LoginIn(BaseModel):
     password: str
 
 
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
 class SayIn(BaseModel):
     text: str
     comment_id: int | None = None
@@ -86,12 +91,23 @@ class BanIn(BaseModel):
 def create_app(ctx: Ctx) -> FastAPI:
     app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None)
     secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
-    pw_hash = ctx.settings.admin_password_hash
+    # Password yang diganti dari dashboard disimpan di volume data dan menimpa secret admin_password_hash.
+    pw_file = Path(ctx.settings.data_dir) / "secrets" / "admin_password_hash"
+    pw = {"hash": pw_file.read_text().strip() if pw_file.exists() else ctx.settings.admin_password_hash}
+    pw_hash = pw["hash"]
     if not pw_hash:
         raise RuntimeError("ADMIN_PASSWORD_HASH belum di-set. Buat dengan: python -m livehost.main hash-password")
 
+    def session_key() -> str:
+        # Kunci sesi ikut berubah saat password diganti, jadi semua login lama otomatis keluar.
+        return secret + "|" + pw["hash"][-16:]
+
+    def set_session(response: Response) -> None:
+        response.set_cookie(COOKIE, make_token(session_key()), httponly=True, samesite="strict",
+                            secure=os.environ.get("COOKIE_SECURE", "1") == "1")
+
     def auth(request: Request) -> None:
-        if not check_token(secret, request.cookies.get(COOKIE)):
+        if not check_token(session_key(), request.cookies.get(COOKIE)):
             raise HTTPException(401, "Belum login")
 
     def orch():
@@ -107,17 +123,35 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.post("/api/login")
     def login(body: LoginIn, response: Response):
-        if not verify_password(body.password, pw_hash):
+        if not verify_password(body.password, pw["hash"]):
             time.sleep(1)
             raise HTTPException(401, "Password salah")
-        response.set_cookie(COOKIE, make_token(secret), httponly=True, samesite="strict",
-                            secure=os.environ.get("COOKIE_SECURE", "1") == "1")
+        set_session(response)
+        return {"ok": True}
+
+    @app.post("/api/password", dependencies=[Depends(auth)])
+    def change_password(body: PasswordIn, response: Response):
+        if not verify_password(body.current, pw["hash"]):
+            time.sleep(1)
+            raise HTTPException(400, "Password lama salah")
+        if len(body.new) < 10:
+            raise HTTPException(400, "Password baru minimal 10 karakter")
+        if body.new == body.current:
+            raise HTTPException(400, "Password baru harus berbeda dari yang lama")
+        new_hash = hash_password(body.new)
+        pw_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = pw_file.with_suffix(".tmp")
+        tmp.write_text(new_hash)
+        tmp.chmod(0o600)
+        tmp.replace(pw_file)
+        pw["hash"] = new_hash
+        set_session(response)  # login yang dipakai sekarang tetap jalan, yang lain keluar
         return {"ok": True}
 
     @app.get("/api/me")
     def me(request: Request):
         # Tanpa auth: halaman memakai ini untuk memilih layar login tanpa memicu error 401 di konsol.
-        return {"logged_in": check_token(secret, request.cookies.get(COOKIE))}
+        return {"logged_in": check_token(session_key(), request.cookies.get(COOKIE))}
 
     @app.post("/api/logout")
     def logout(response: Response):
@@ -323,7 +357,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        if not check_token(secret, websocket.cookies.get(COOKIE)):
+        if not check_token(session_key(), websocket.cookies.get(COOKIE)):
             await websocket.close(code=4401)
             return
         await websocket.accept()

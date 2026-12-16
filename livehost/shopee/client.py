@@ -45,6 +45,16 @@ class ShopTokens:
     access_token: str
     refresh_token: str
     expire_at: float  # epoch detik
+    shop_id: int = 0  # dari callback otorisasi; 0 = pakai SHOPEE_SHOP_ID
+
+
+def verify_push(partner_key: str, url: str, body: bytes, authorization: str | None) -> bool:
+    """Notifikasi push Shopee: Authorization = HMAC-SHA256(url + "|" + body mentah, partner_key), hex."""
+    if not authorization or not partner_key:
+        return False
+    base = url.encode() + b"|" + body
+    good = hmac.new(partner_key.encode(), base, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(good, authorization.strip().lower())
 
 
 class TokenStore:
@@ -88,13 +98,24 @@ class ShopeeClient:
             raise RuntimeError("SHOPEE_PARTNER_KEY belum di-set")
         self.partner_id = partner_id
         self._partner_key = partner_key
-        self.shop_id = shop_id
+        self._shop_id = shop_id
         self.tokens = token_store
         self.base_url = base_url.rstrip("/")
         self.http = httpx.AsyncClient(timeout=timeout)
 
     async def aclose(self) -> None:
         await self.http.aclose()
+
+    @property
+    def shop_id(self) -> int:
+        """SHOPEE_SHOP_ID kalau diisi, selain itu shop_id dari otorisasi terakhir."""
+        if self._shop_id:
+            return self._shop_id
+        t = self.tokens.load()
+        return t.shop_id if t else 0
+
+    def verify_push(self, url: str, body: bytes, authorization: str | None) -> bool:
+        return verify_push(self._partner_key, url, body, authorization)
 
     def auth_url(self, redirect: str) -> str:
         path = "/api/v2/shop/auth_partner"
@@ -113,11 +134,15 @@ class ShopeeClient:
             raise ShopeeError(path, data.get("error", ""), data.get("message", ""))
         return data
 
-    async def exchange_code(self, code: str) -> ShopTokens:
+    async def exchange_code(self, code: str, shop_id: int | None = None) -> ShopTokens:
+        """Tukar code (sekali pakai, berlaku 10 menit) dengan token toko."""
+        sid = int(shop_id or self.shop_id)
+        if not sid:
+            raise RuntimeError("shop_id tidak diketahui")
         data = await self._public_post(
-            "/api/v2/auth/token/get", {"code": code, "shop_id": self.shop_id, "partner_id": self.partner_id}
+            "/api/v2/auth/token/get", {"code": code, "shop_id": sid, "partner_id": self.partner_id}
         )
-        tokens = ShopTokens(data["access_token"], data["refresh_token"], time.time() + int(data["expire_in"]))
+        tokens = ShopTokens(data["access_token"], data["refresh_token"], time.time() + int(data["expire_in"]), sid)
         self.tokens.save(tokens)
         return tokens
 
@@ -125,11 +150,13 @@ class ShopeeClient:
         current = self.tokens.load()
         if not current:
             raise RuntimeError("Toko belum diotorisasi. Jalankan: python -m livehost.main shopee-auth-url")
+        sid = self._shop_id or current.shop_id
         data = await self._public_post(
             "/api/v2/auth/access_token/get",
-            {"refresh_token": current.refresh_token, "shop_id": self.shop_id, "partner_id": self.partner_id},
+            {"refresh_token": current.refresh_token, "shop_id": sid, "partner_id": self.partner_id},
         )
-        tokens = ShopTokens(data["access_token"], data["refresh_token"], time.time() + int(data["expire_in"]))
+        # refresh_token sekali pakai: simpan yang baru setiap kali.
+        tokens = ShopTokens(data["access_token"], data["refresh_token"], time.time() + int(data["expire_in"]), sid)
         self.tokens.save(tokens)
         return tokens
 
@@ -143,9 +170,10 @@ class ShopeeClient:
 
     async def call(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
         token = await self._access_token()
+        shop_id = self.shop_id
         ts = int(time.time())
-        s = sign(self._partner_key, self.partner_id, path, ts, token, self.shop_id)
-        q = {"partner_id": self.partner_id, "timestamp": ts, "access_token": token, "shop_id": self.shop_id, "sign": s}
+        s = sign(self._partner_key, self.partner_id, path, ts, token, shop_id)
+        q = {"partner_id": self.partner_id, "timestamp": ts, "access_token": token, "shop_id": shop_id, "sign": s}
         if params:
             q.update({k: (",".join(map(str, v)) if isinstance(v, (list, tuple)) else v) for k, v in params.items()})
         url = f"{self.base_url}{path}"
@@ -173,18 +201,41 @@ class ShopeeClient:
             {"status": "ongoing", "page_no": page_no, "page_size": page_size},
         )
 
-    async def get_order_list(self, time_from: int, time_to: int, cursor: str = "") -> dict:
+    # Pesanan dan pengiriman. Parameter dicocokkan dengan dokumen resmi v2 di open.shopee.com (Desember 2026).
+    async def get_order_list(self, time_from: int, time_to: int, cursor: str = "",
+                             field: str = "create_time") -> dict:
+        """Rentang waktu maksimal 15 hari. field: create_time | update_time."""
         return await self.call(
             "GET", "/api/v2/order/get_order_list",
-            {"time_range_field": "create_time", "time_from": time_from, "time_to": time_to,
-             "page_size": 100, "cursor": cursor},
+            {"time_range_field": field, "time_from": time_from, "time_to": time_to,
+             "page_size": 100, "cursor": cursor, "response_optional_fields": "order_status"},
         )
 
-    async def get_order_detail(self, order_sns: list[str]) -> dict:
+    ORDER_FIELDS = "buyer_username,item_list,total_amount,shipping_carrier,pay_time,package_list"
+
+    async def get_order_detail(self, order_sns: list[str], fields: str = ORDER_FIELDS) -> dict:
+        """Maksimal 50 order_sn per panggilan."""
         return await self.call(
             "GET", "/api/v2/order/get_order_detail",
-            {"order_sn_list": order_sns, "response_optional_fields": "total_amount,order_status"},
+            {"order_sn_list": order_sns, "response_optional_fields": fields},
         )
+
+    async def get_tracking_number(self, order_sn: str, package_number: str | None = None) -> dict:
+        params = {"order_sn": order_sn}
+        if package_number:
+            params["package_number"] = package_number
+        return await self.call("GET", "/api/v2/logistics/get_tracking_number", params)
+
+    async def update_stock(self, item_id: int, stocks: list[tuple[int, int]]) -> dict:
+        """stocks: [(model_id, stok)], model_id 0 untuk produk tanpa varian. Maksimal 50 per panggilan."""
+        body = {"item_id": item_id,
+                "stock_list": [{"model_id": m, "seller_stock": [{"stock": int(q)}]} for m, q in stocks]}
+        return await self.call("POST", "/api/v2/product/update_stock", body=body)
+
+    async def update_price(self, item_id: int, prices: list[tuple[int, float]]) -> dict:
+        """prices: [(model_id, harga asli)]. Maksimal 50 per panggilan."""
+        body = {"item_id": item_id, "price_list": [{"model_id": m, "original_price": p} for m, p in prices]}
+        return await self.call("POST", "/api/v2/product/update_price", body=body)
 
     async def upload_image(self, path: Path) -> str:
         """Unggah cover; kembalikan URL gambar (wajib untuk create_session)."""

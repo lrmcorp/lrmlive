@@ -6,19 +6,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from ..db import Comment, LiveSession, Utterance
+from ..db import Comment, LiveSession, Order, PushEvent, Utterance
 from ..reports import compare, hours_csv, session_report
 
 STATIC = Path(__file__).parent / "static"
@@ -60,6 +62,8 @@ class Ctx:
     sm: object
     bus: object
     orchestrator: object | None = None
+    shopee: object | None = None  # ShopeeClient, None kalau partner_id/partner_key belum diisi
+    orders: object | None = None  # OrderSyncJob
 
 
 class LoginIn(BaseModel):
@@ -210,6 +214,112 @@ def create_app(ctx: Ctx) -> FastAPI:
     @app.get("/api/compare", dependencies=[Depends(auth)])
     def cmp():
         return compare(ctx.sm)
+
+    # Toko Shopee: hubungkan toko, callback otorisasi, notifikasi push, dan pesanan.
+    state_secret = secret + "|shopee-oauth-state"
+    background: set[asyncio.Task] = set()
+
+    def spawn(coro) -> None:
+        task = asyncio.create_task(coro)
+        background.add(task)
+        task.add_done_callback(background.discard)
+
+    def shopee():
+        if ctx.shopee is None:
+            raise HTTPException(409, "Shopee belum dikonfigurasi di server (SHOPEE_PARTNER_ID dan partner_key).")
+        return ctx.shopee
+
+    @app.get("/api/shopee/status", dependencies=[Depends(auth)])
+    def shopee_status():
+        st = ctx.settings
+        out = {"configured": ctx.shopee is not None, "connected": False, "shop_id": None, "token_expires_at": None,
+               "partner_id": st.shopee_partner_id or None, "sandbox": "test-stable" in st.shopee_base_url,
+               "redirect_url": st.shopee_redirect_url, "push_url": st.shopee_push_url, "orders": None}
+        if ctx.shopee is not None:
+            t = ctx.shopee.tokens.load()
+            if t:
+                out.update(connected=True, shop_id=ctx.shopee.shop_id,
+                           token_expires_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t.expire_at)))
+        if ctx.orders is not None:
+            out["orders"] = ctx.orders.status()
+        with ctx.sm() as s:
+            last = s.scalars(select(PushEvent).order_by(PushEvent.id.desc()).limit(1)).first()
+            out["last_push"] = {"code": last.code, "at": last.received_at.isoformat()} if last else None
+        return out
+
+    @app.get("/shopee/connect", dependencies=[Depends(auth)])
+    def shopee_connect():
+        # state ikut di redirect URL dan dicek di callback, karena cookie login (SameSite=Strict)
+        # tidak terkirim saat Shopee mengalihkan browser kembali ke sini.
+        # Kunci berbeda dari cookie login, supaya state yang ikut terkirim ke Shopee tidak bisa dipakai sebagai sesi.
+        state = make_token(state_secret, ttl=900)
+        redirect = f"{ctx.settings.shopee_redirect_url}?state={state}"
+        return RedirectResponse(shopee().auth_url(redirect), status_code=303)
+
+    @app.get("/shopee/callback")
+    async def shopee_callback(state: str = "", code: str = "", shop_id: int = 0):
+        if not check_token(state_secret, state):
+            raise HTTPException(400, "Tautan otorisasi tidak valid atau sudah lewat 15 menit. Ulangi dari dashboard.")
+        if not code or not shop_id:
+            raise HTTPException(400, "Shopee tidak mengirim code atau shop_id. Pastikan yang login adalah akun toko.")
+        try:
+            await shopee().exchange_code(code, shop_id)
+        except Exception as e:  # noqa: BLE001
+            return RedirectResponse(f"/?shopee=gagal&pesan={quote(str(e)[:200])}#toko", status_code=303)
+        if ctx.orders is not None:
+            spawn(ctx.orders.run_once())
+        return RedirectResponse("/?shopee=terhubung#toko", status_code=303)
+
+    @app.post("/shopee/push")
+    async def shopee_push(request: Request):
+        body = await request.body()
+        client = ctx.shopee
+        if client is None or not client.verify_push(ctx.settings.shopee_push_url, body,
+                                                    request.headers.get("authorization")):
+            raise HTTPException(401, "Tanda tangan push tidak cocok")
+        try:
+            msg = json.loads(body or b"{}")
+        except ValueError:
+            raise HTTPException(400, "Body bukan JSON")
+        code = int(msg.get("code") or 0)
+        data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+        with ctx.sm() as s:
+            ev = PushEvent(code=code, shop_id=msg.get("shop_id"), data=data)
+            s.add(ev)
+            s.commit()
+            eid = ev.id
+        if ctx.orders is not None:
+            spawn(ctx.orders.handle_push(eid, code, data))
+        # Shopee hanya butuh 2xx dengan body kosong; balasan lambat atau gagal membuat push dikirim ulang.
+        return Response(status_code=204)
+
+    @app.get("/api/orders", dependencies=[Depends(auth)])
+    def orders(status: str | None = None, q: str | None = None, limit: int = 200):
+        with ctx.sm() as s:
+            stmt = select(Order)
+            if status:
+                stmt = stmt.where(Order.status.in_(status.split(",")))
+            if q:
+                like = f"%{q.strip()}%"
+                stmt = stmt.where(Order.order_sn.ilike(like) | Order.tracking_number.ilike(like)
+                                  | Order.buyer_username.ilike(like))
+            rows = s.scalars(stmt.order_by(Order.create_time.desc()).limit(min(limit, 500)))
+            return [{"order_sn": o.order_sn, "status": o.status, "create_time": o.create_time.isoformat(),
+                     "update_time": o.update_time.isoformat() if o.update_time else None,
+                     "ship_by_date": o.ship_by_date.isoformat() if o.ship_by_date else None,
+                     "total_amount": o.total_amount, "currency": o.currency, "cod": o.cod,
+                     "buyer": o.buyer_username, "carrier": o.shipping_carrier, "tracking_number": o.tracking_number,
+                     "items": o.items or []} for o in rows]
+
+    @app.post("/api/orders/sync", dependencies=[Depends(auth)])
+    async def orders_sync():
+        if ctx.orders is None:
+            shopee()
+            raise HTTPException(409, "Sinkron pesanan belum aktif")
+        n = await ctx.orders.run_once()
+        if ctx.orders.last_error:
+            raise HTTPException(502, ctx.orders.last_error)
+        return {"ok": True, "changed": n}
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):

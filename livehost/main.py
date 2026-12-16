@@ -63,12 +63,12 @@ def build(s: Settings, sm, live, llm, tts, avatar, compositor=None, kb_job=None)
     return orch, bus
 
 
-async def serve_dashboard(s: Settings, sm, bus, orch) -> None:
+async def serve_dashboard(s: Settings, sm, bus, orch, shopee=None, orders=None) -> None:
     import uvicorn
 
     from .dashboard.app import Ctx, create_app
 
-    app = create_app(Ctx(s, sm, bus, orch))
+    app = create_app(Ctx(s, sm, bus, orch, shopee, orders))
     config = uvicorn.Config(app, host=s.dashboard_host, port=s.dashboard_port, log_level="warning")
     await uvicorn.Server(config).serve()
 
@@ -149,17 +149,20 @@ async def cmd_run(args) -> None:
 
 
 async def cmd_serve(args) -> None:
-    """Mode siaga untuk server: dashboard dan sinkron KB jalan, live belum dimulai."""
+    """Mode siaga untuk server: dashboard, sinkron KB, dan sinkron pesanan jalan; live belum dimulai."""
+    from .shopee.orders import OrderSyncJob
+
     s = load_settings()
     sm = make_sessionmaker(s.database_url)
-    client = make_shopee(s) if s.shopee_partner_id else None
+    client = make_shopee(s) if s.shopee_partner_id and s.shopee_partner_key else None
     kb_job = KbSyncJob(sm, s, client)
+    orders = OrderSyncJob(sm, client, s.order_sync_interval) if client else None
     orch, bus = build(s, sm, client, make_llm(s), NullTTS(), NullAvatar(), None, kb_job)
-    tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
+    tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, client, orders))]
     if client:
-        tasks.append(asyncio.create_task(kb_job.run_forever()))
+        tasks += [asyncio.create_task(kb_job.run_forever()), asyncio.create_task(orders.run_forever())]
     else:
-        log.warning("SHOPEE_PARTNER_ID kosong: sinkron KB tidak jalan. Isi di APP_ENV lalu deploy ulang.")
+        log.warning("SHOPEE_PARTNER_ID atau partner_key kosong: sinkron Shopee tidak jalan. Lihat deploy/DEPLOY.md.")
     log.info("Mode siaga: dashboard aktif, live belum dimulai.")
     try:
         await asyncio.gather(*tasks)
@@ -210,7 +213,7 @@ async def cmd_auth_url(args) -> None:
 
 async def cmd_auth(args) -> None:
     s = load_settings()
-    await make_shopee(s).exchange_code(args.code)
+    await make_shopee(s).exchange_code(args.code, args.shop_id or None)
     print("Token toko tersimpan terenkripsi.")
 
 
@@ -241,6 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("shopee-auth-url")
     a = sub.add_parser("shopee-auth")
     a.add_argument("code")
+    a.add_argument("--shop-id", type=int, default=0, help="shop_id dari alamat callback (default SHOPEE_SHOP_ID)")
     args = p.parse_args(argv)
 
     if args.cmd == "gen-key":

@@ -37,45 +37,52 @@ Setelah ini tidak perlu SSH lagi: merge ke `main` sudah cukup untuk deploy.
 Di Cloudflare, zona `hasseedev.com`: tambah record **A** `live` ke `43.152.240.47`, mode **DNS only** (awan abu-abu), tanpa AAAA.
 Sama seperti `arah` dan `agent`. Caddy menerbitkan sertifikatnya sendiri dalam beberapa menit setelah DNS aktif.
 
-## 3. Pengaturan aplikasi (bukan rahasia)
+## 3. Hubungkan Shopee
 
-Edit `/home/ubuntu/lrmlive/deploy/.env` di VPS, isinya baris `NAMA=nilai`:
+### a. Shopee Console (open.shopee.com, app Seller In House System)
 
-```
-SHOPEE_PARTNER_ID=1234567
-SHOPEE_SHOP_ID=7654321
-SHOPEE_BASE_URL=https://openplatform.sandbox.test-stable.shopee.sg
-SHOPEE_REDIRECT_URL=https://live.hasseedev.com/shopee/callback
-LLM_MODEL=claude-opus-5-5
-LIVE_TITLE=Live Host AI
-```
+- **Redirect URL Domain**: `https://live.hasseedev.com` (isi untuk Test dan Live).
+- **Live Push**: callback URL `https://live.hasseedev.com/shopee/push`, lalu centang minimal
+  kode 3 (status pesanan) dan 4 (nomor resi). Kode 12 (otorisasi hampir habis) dan 15 (dokumen pengiriman) disarankan.
+- Catat **Partner ID** dan **Partner Key** (Test dulu, Live setelah app disetujui Go Live).
 
-Lalu jalankan `bash ~/lrmlive/deploy/vps-up.sh` sebagai `ubuntu`.
+### b. Isi di VPS (OrcaTerm)
 
-- Ganti `SHOPEE_BASE_URL` ke `https://partner.shopeemobile.com` dan partner_id ke Live Partner_id setelah app Shopee disetujui Go Live.
-- Jangan isi `ALLOW_MAIN_SHOP` sebelum izin live AI dari Shopee keluar (aturan 6).
-- Kalau `SHOPEE_PARTNER_ID` kosong, dashboard tetap jalan, hanya sinkron produk yang belum aktif.
-
-## 4. Kunci API (rahasia)
-
-Tulis langsung di VPS sebagai `ubuntu`, satu kunci per file, lalu jalankan `bash ~/lrmlive/deploy/vps-up.sh`:
+Pengaturan bukan rahasia di `/home/ubuntu/lrmlive/deploy/.env`:
 
 ```bash
-cd ~/lrmlive/deploy/secrets
-umask 077
-read -rs -p "Claude API key: " k && printf '%s' "$k" > anthropic_api_key; echo
-read -rs -p "Shopee partner_key: " k && printf '%s' "$k" > shopee_partner_key; echo
+sudo -u ubuntu tee /home/ubuntu/lrmlive/deploy/.env >/dev/null <<'ENV'
+SHOPEE_PARTNER_ID=1234567
+SHOPEE_BASE_URL=https://partner.test-stable.shopeemobile.com
+LLM_MODEL=claude-opus-5-5
+ENV
 ```
 
-`read -s` tidak menampilkan apa yang diketik, dan kuncinya tidak masuk riwayat shell.
+Kunci rahasia, satu per file. `read -s` tidak menampilkan apa yang diketik dan tidak masuk riwayat shell:
 
-## 5. Shopee Console
+```bash
+sudo -u ubuntu bash -c 'cd ~/lrmlive/deploy/secrets && umask 077 &&
+  read -rs -p "Shopee partner_key: " k && printf "%s" "$k" > shopee_partner_key && echo &&
+  read -rs -p "Claude API key (Enter untuk lewati): " k && { [ -z "$k" ] || printf "%s" "$k" > anthropic_api_key; } && echo'
+sudo docker compose -f /home/ubuntu/lrmlive/deploy/docker-compose.yml up -d --force-recreate app
+```
 
-Daftarkan `live.hasseedev.com` sebagai Redirect URL Domain.
-Belum ada halaman callback di aplikasi, jadi browser akan menampilkan "Not Found" setelah seller mengizinkan. Itu wajar.
-Salin nilai `code` dari alamat di browser, lalu dalam 10 menit jalankan di VPS (folder `~/lrmlive`):
-`sudo docker compose -f deploy/docker-compose.yml run --rm --no-deps app shopee-auth KODE`.
-Pastikan `shop_id` di alamat itu sama dengan `SHOPEE_SHOP_ID`.
+- Sandbox: `SHOPEE_BASE_URL=https://partner.test-stable.shopeemobile.com` dengan Test Partner ID dan Key.
+  Panduan developer Shopee yang lebih baru menyebut `https://openplatform.sandbox.test-stable.shopee.sg`; kalau Console Anda
+  menampilkan host itu, pakai host tersebut.
+- Live: `SHOPEE_BASE_URL=https://partner.shopeemobile.com` dengan Live Partner ID dan Key.
+- Jangan isi `ALLOW_MAIN_SHOP` sebelum izin live AI dari Shopee keluar (aturan 6).
+
+### c. Hubungkan toko dari dashboard
+
+Buka dashboard, menu **Pesanan Shopee**, pilih **Hubungkan toko Shopee**, login dengan akun toko, lalu izinkan.
+Browser kembali ke dashboard dan sinkron pesanan pertama langsung berjalan (15 hari terakhir), lalu otomatis tiap 5 menit.
+Token toko disimpan terenkripsi di server dan diperbarui otomatis. Otorisasi toko berlaku 1 tahun; setelah itu pilih **Hubungkan ulang**.
+
+Yang sudah jalan: daftar pesanan dengan status, produk, total, kurir, dan resi; notifikasi push untuk status dan resi;
+sinkron produk, harga, dan stok dari Shopee ke basis pengetahuan. Data pembeli yang disimpan hanya username, tanpa alamat atau telepon.
+Klien API juga sudah punya `update_stock` dan `update_price` untuk mengirim stok dan harga ke Shopee; tombolnya menyusul
+setelah sumber stok internal ditentukan.
 
 ## Deploy dari GitHub Actions (opsional)
 

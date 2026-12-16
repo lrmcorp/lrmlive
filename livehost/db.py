@@ -135,8 +135,40 @@ class Utterance(Base):
     spoken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class MarketShop(Base):
+    """Toko marketplace yang terhubung (Shopee atau TikTok Shop), satu baris per toko.
+
+    Token akses disimpan terenkripsi (Fernet) di kolom token_enc; kunci enkripsi ada di secret server, tidak di repo
+    dan tidak di database (aturan 7). Di TikTok satu login penjual bisa membawa beberapa toko: toko-toko itu berbagi
+    token dan seller_id yang sama.
+    """
+
+    __tablename__ = "market_shop"
+    __table_args__ = (UniqueConstraint("platform", "shop_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(String(16))  # shopee | tiktok
+    shop_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    region: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    seller_id: Mapped[str | None] = mapped_column(String(128), nullable=True)  # TikTok open_id
+    cipher: Mapped[str | None] = mapped_column(String(200), nullable=True)  # TikTok shop_cipher
+    token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    access_expire_at: Mapped[float | None] = mapped_column(Float, nullable=True)  # epoch detik
+    status: Mapped[str] = mapped_column(String(24), default="terhubung")  # terhubung | perlu_login | diputus
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    connected_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class Order(Base):
-    """Pesanan Shopee. Data pembeli disimpan seminimal mungkin: hanya username, tanpa alamat atau telepon."""
+    """Pesanan Shopee dan TikTok Shop. Data pembeli disimpan seminimal mungkin: hanya username, tanpa alamat atau
+    telepon.
+
+    Kunci order_sn: no. pesanan Shopee apa adanya (data lama tetap cocok), dan "tiktok:<id>" untuk TikTok Shop.
+    No. pesanan yang ditampilkan ada di order_id.
+    """
 
     __tablename__ = "order_rec"
     order_sn: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -155,15 +187,20 @@ class Order(Base):
     tracking_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
     items: Mapped[list | None] = mapped_column(JSON, nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    platform: Mapped[str | None] = mapped_column(String(16), nullable=True)  # kosong = shopee (data lama)
+    shop_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    raw_status: Mapped[str | None] = mapped_column(String(40), nullable=True)  # status asli platform
 
 
 class PushEvent(Base):
-    """Notifikasi push dari Shopee yang lolos cek tanda tangan."""
+    """Notifikasi dari Shopee (push) atau TikTok Shop (webhook) yang lolos cek tanda tangan."""
 
     __tablename__ = "push_event"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[int] = mapped_column(Integer)
     shop_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    platform: Mapped[str | None] = mapped_column(String(16), nullable=True)  # kosong = shopee
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

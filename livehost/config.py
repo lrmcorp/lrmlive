@@ -56,6 +56,12 @@ class Settings:
     public_base_url: str = field(default_factory=lambda: _env("PUBLIC_BASE_URL", "https://live.hasseedev.com").rstrip("/"))
     shopee_redirect_url: str = field(default_factory=lambda: _env("SHOPEE_REDIRECT_URL", "") or "")
     shopee_push_url: str = field(default_factory=lambda: _env("SHOPEE_PUSH_URL", "") or "")
+    # TikTok Shop. app_secret dibaca dari secret (TIKTOK_APP_SECRET atau TIKTOK_APP_SECRET_FILE).
+    # app_key dan service_id boleh dari env atau file (*_FILE), seperti rahasia, supaya bisa diisi di tempat yang sama.
+    tiktok_app_key: str = field(default_factory=lambda: secret("TIKTOK_APP_KEY") or "")
+    tiktok_service_id: str = field(default_factory=lambda: secret("TIKTOK_SERVICE_ID") or "")
+    tiktok_redirect_url: str = field(default_factory=lambda: _env("TIKTOK_REDIRECT_URL", "") or "")
+    tiktok_webhook_url: str = field(default_factory=lambda: _env("TIKTOK_WEBHOOK_URL", "") or "")
     order_sync_interval: int = field(default_factory=lambda: _int("ORDER_SYNC_INTERVAL", 300))
     comment_poll_interval: float = field(default_factory=lambda: _float("COMMENT_POLL_INTERVAL", 1.0))
 
@@ -106,6 +112,10 @@ class Settings:
         return secret("SHOPEE_PARTNER_KEY")
 
     @property
+    def tiktok_app_secret(self) -> str | None:
+        return secret("TIKTOK_APP_SECRET")
+
+    @property
     def token_enc_key(self) -> str | None:
         return secret("TOKEN_ENC_KEY")
 
@@ -127,6 +137,8 @@ def load_settings() -> Settings:
     s = Settings()
     s.shopee_redirect_url = s.shopee_redirect_url or f"{s.public_base_url}/shopee/callback"
     s.shopee_push_url = s.shopee_push_url or f"{s.public_base_url}/shopee/push"
+    s.tiktok_redirect_url = s.tiktok_redirect_url or f"{s.public_base_url}/tiktok/callback"
+    s.tiktok_webhook_url = s.tiktok_webhook_url or f"{s.public_base_url}/tiktok/webhook"
     s.data_dir.mkdir(parents=True, exist_ok=True)
     if s.kb_sync_interval > 900:
         raise ValueError("KB_SYNC_INTERVAL tidak boleh lebih dari 900 detik (brief: minimal tiap 15 menit)")

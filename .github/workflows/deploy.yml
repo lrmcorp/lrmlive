@@ -31,7 +31,7 @@ jobs:
       - name: Compose file parses
         run: |
           mkdir -p deploy/secrets && touch deploy/.env
-          for f in shopee_partner_key token_enc_key admin_password_hash session_secret anthropic_api_key db_password; do touch "deploy/secrets/$f"; done
+          for f in shopee_partner_key token_enc_key admin_password_hash session_secret anthropic_api_key db_password tiktok_app_key tiktok_app_secret tiktok_service_id; do touch "deploy/secrets/$f"; done
           docker network create lnint-edge >/dev/null
           docker compose -f deploy/docker-compose.yml config --quiet
 

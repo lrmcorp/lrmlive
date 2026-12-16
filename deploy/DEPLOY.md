@@ -59,7 +59,8 @@ Sama seperti `arah` dan `agent`. Caddy menerbitkan sertifikatnya sendiri dalam b
 
 - **Redirect URL Domain**: `https://live.hasseedev.com` (isi untuk Test dan Live).
 - **Live Push**: callback URL `https://live.hasseedev.com/shopee/push`, lalu centang minimal
-  kode 3 (status pesanan) dan 4 (nomor resi). Kode 12 (otorisasi hampir habis) dan 15 (dokumen pengiriman) disarankan.
+  kode 3 (status pesanan) dan 4 (nomor resi). Kode 2 (izin toko dicabut) dan 12 (otorisasi hampir habis) disarankan,
+  supaya dashboard langsung menandai toko yang perlu login ulang.
 - Catat **Partner ID** dan **Partner Key** (Test dulu, Live setelah app disetujui Go Live).
 
 ### b. Isi di VPS (OrcaTerm)
@@ -91,14 +92,72 @@ sudo docker compose -f /home/ubuntu/lrmlive/deploy/docker-compose.yml up -d --fo
 
 ### c. Hubungkan toko dari dashboard
 
-Buka dashboard, menu **Pesanan Shopee**, pilih **Hubungkan toko Shopee**, login dengan akun toko, lalu izinkan.
-Browser kembali ke dashboard dan sinkron pesanan pertama langsung berjalan (15 hari terakhir), lalu otomatis tiap 5 menit.
-Token toko disimpan terenkripsi di server dan diperbarui otomatis. Otorisasi toko berlaku 1 tahun; setelah itu pilih **Hubungkan ulang**.
+Buka dashboard, menu **Toko dan pesanan**, pilih **Hubungkan toko Shopee**, login dengan akun toko, lalu izinkan.
+Browser kembali ke dashboard, toko muncul di daftar **Toko terhubung**, dan sinkron pesanan pertama langsung berjalan
+(15 hari terakhir), lalu otomatis tiap 5 menit. Hanya akun **Pemilik** yang melihat tombol ini.
 
-Yang sudah jalan: daftar pesanan dengan status, produk, total, kurir, dan resi; notifikasi push untuk status dan resi;
-sinkron produk, harga, dan stok dari Shopee ke basis pengetahuan. Data pembeli yang disimpan hanya username, tanpa alamat atau telepon.
-Klien API juga sudah punya `update_stock` dan `update_price` untuk mengirim stok dan harga ke Shopee; tombolnya menyusul
+Banyak toko Shopee:
+- Ulangi tombol yang sama untuk setiap toko. Di halaman login Shopee, pilih ganti akun sebelum login dengan toko berikutnya
+  (atau pakai jendela penyamaran), karena Shopee mengingat akun yang terakhir login.
+- Atau login dengan **akun utama** (main account): semua toko di bawahnya ikut terhubung sekaligus. Jalur akun utama
+  mengikuti dokumen Shopee tapi belum diuji dengan akun sungguhan.
+
+Token setiap toko disimpan terenkripsi di database (kolom `market_shop.token_enc`, kunci `TOKEN_ENC_KEY` di server) dan
+diperbarui otomatis. Otorisasi toko Shopee berlaku 1 tahun. Kalau izin habis atau dicabut, toko ditandai
+**perlu login ulang** dan tombol **Hubungkan ulang** muncul di barisnya. **Putuskan** membuang token toko dari server;
+untuk mencabut izin sepenuhnya, hapus juga app ini di Seller Center.
+
+Token lama dari versi satu toko (`data/secrets/shop_tokens.enc`) dipindah ke database otomatis saat aplikasi mulai,
+jadi toko yang sudah terhubung tidak perlu login ulang.
+
+Toko live (aturan 4, satu avatar satu toko) adalah `SHOPEE_SHOP_ID` kalau diisi di `deploy/.env`, selain itu toko Shopee
+pertama yang terhubung. Toko itu ditandai **toko live** di daftar.
+
+Yang sudah jalan: daftar pesanan semua toko dengan status, produk, total, kurir, dan resi; filter per toko; notifikasi
+push untuk status dan resi; sinkron produk, harga, dan stok toko live ke basis pengetahuan. Data pembeli yang disimpan
+hanya username, tanpa alamat atau telepon. Klien API sudah punya `update_stock` dan `update_price`; tombolnya menyusul
 setelah sumber stok internal ditentukan.
+
+## 4. TikTok Shop
+
+### a. Daftar di TikTok Shop Partner Center
+
+- Buat app (tipe untuk penjual sendiri / custom app) di Partner Center. Untuk penjual Indonesia, cek apakah pendaftaran
+  lewat portal Tokopedia; ini belum dikonfirmasi.
+- **Redirect URL**: `https://live.hasseedev.com/tiktok/callback`
+- **Webhook URL**: `https://live.hasseedev.com/tiktok/webhook`, aktifkan topik perubahan status pesanan
+  (ORDER_STATUS_CHANGE) dan update paket (PACKAGE_UPDATE).
+- Scope: Authorization (daftar toko), Order, Fulfillment, Logistics, Product.
+- Catat **App key**, **App secret**, dan **Service ID**.
+
+### b. Isi di VPS (OrcaTerm)
+
+Ketiganya disimpan sebagai file di `deploy/secrets/`. App secret diketik dengan `read -s`, jadi tidak tampil di layar:
+
+```bash
+sudo -u ubuntu bash -c 'cd ~/lrmlive/deploy/secrets && umask 077 &&
+  read -r  -p "TikTok app_key: " k && printf "%s" "$k" > tiktok_app_key &&
+  read -r  -p "TikTok service_id: " k && printf "%s" "$k" > tiktok_service_id &&
+  read -rs -p "TikTok app_secret: " k && printf "%s" "$k" > tiktok_app_secret && echo'
+sudo docker compose -f /home/ubuntu/lrmlive/deploy/docker-compose.yml up -d --force-recreate app
+```
+
+Kalau memakai GitHub Actions, isi secret `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, dan `TIKTOK_SERVICE_ID`; workflow menulis
+file yang sama.
+
+### c. Hubungkan toko
+
+Menu **Toko dan pesanan**, pilih **Hubungkan toko TikTok**, login dengan akun penjual, lalu izinkan. Satu login membawa
+semua toko di akun penjual itu; semuanya muncul di daftar. Untuk akun penjual lain, ulangi tombolnya.
+
+Status TikTok dipetakan ke status yang sama dengan Shopee supaya filter berlaku untuk keduanya
+(AWAITING_SHIPMENT dan ON_HOLD jadi "perlu dikirim", AWAITING_COLLECTION jadi "siap diserahkan ke kurir",
+IN_TRANSIT jadi "dikirim", DELIVERED jadi "sampai, menunggu konfirmasi"). Status asli disimpan di kolom `raw_status`.
+
+Belum diuji dengan akun TikTok sungguhan. Sebelum go-live, cocokkan dengan dokumen resmi:
+- versi endpoint pesanan `/order/202309/orders/search` dan `/order/202309/orders`, serta nama field resi dan kurir;
+- format `access_token_expire_in` (kode menerima detik epoch maupun durasi);
+- isi webhook (`shop_id` dan `data.order_id`).
 
 ## Deploy dari GitHub Actions (opsional)
 
@@ -112,7 +171,7 @@ tanpa secret itu langkah deploy dilewati, test tetap jalan.
 | `CLAUDE_API_KEY` | API key Claude |
 | `SHOPEE_PARTNER_KEY` | partner_key Shopee (Test Key dulu, Live Key setelah Go Live) |
 | `LRMLIVE_ADMIN_PASSWORD_HASH` | opsional, hasil `python -m livehost.main hash-password`, hanya dipakai untuk akun `admin` di database yang masih kosong |
-| `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, `TIKTOK_SERVICE_ID` | belum dipakai kode; disiapkan untuk modul integrasi |
+| `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, `TIKTOK_SERVICE_ID` | kunci app TikTok Shop (lihat bagian 4) |
 
 Variable `LRMLIVE_APP_ENV` (isi seperti langkah 3) menimpa `deploy/.env`. Variable `VPS_DEPLOY_ENABLED=false` menahan deploy.
 Secret yang kosong dilewati, jadi file di server tetap dipakai.

@@ -38,3 +38,24 @@ def test_report_csv_download(settings, sm, monkeypatch):
     r = c.get(f"/api/report/{sid}/csv")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     assert f"laporan-sesi-{sid}.csv" in r.headers["content-disposition"]
+
+
+def test_change_password(settings, sm, monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD_HASH", hash_password("rahasia-panjang"))
+    monkeypatch.setenv("COOKIE_SECURE", "0")
+    monkeypatch.setenv("SESSION_SECRET", "kunci-sesi")
+    app = create_app(Ctx(settings, sm, EventBus(), None))
+    a, b = TestClient(app), TestClient(app)
+    for c in (a, b):
+        assert c.post("/api/login", json={"password": "rahasia-panjang"}).status_code == 200
+    assert a.post("/api/password", json={"current": "salah", "new": "password-baru-123"}).status_code == 400
+    assert a.post("/api/password", json={"current": "rahasia-panjang", "new": "pendek"}).status_code == 400
+    assert a.post("/api/password", json={"current": "rahasia-panjang", "new": "password-baru-123"}).status_code == 200
+    assert a.get("/api/state").status_code == 200  # sesi yang mengganti tetap login
+    assert b.get("/api/state").status_code == 401  # sesi lain keluar
+    assert b.post("/api/login", json={"password": "rahasia-panjang"}).status_code == 401
+    assert b.post("/api/login", json={"password": "password-baru-123"}).status_code == 200
+    # Bertahan setelah restart: hash tersimpan di data/secrets dan menimpa secret lama.
+    c = TestClient(create_app(Ctx(settings, sm, EventBus(), None)))
+    assert c.post("/api/login", json={"password": "password-baru-123"}).status_code == 200
+    assert oct((settings.data_dir / "secrets" / "admin_password_hash").stat().st_mode)[-3:] == "600"

@@ -264,6 +264,9 @@
   dialog h2 { font-size: 1.125rem; margin-bottom: .5rem; }
   dialog .chip-danger { display: inline-flex; margin-bottom: .75rem; }
   dialog .row { justify-content: flex-end; margin-top: 1.25rem; }
+  .pwform { display: grid; gap: .375rem; }
+  .pwform .lbl { margin-top: .5rem; }
+  .pwform .auth-err { margin-top: .75rem; }
 
   @media (max-width: 1279px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 1100px) { .board { grid-template-columns: minmax(0, 1fr); } }
@@ -390,6 +393,7 @@
     </nav>
     <div class="side-foot">
       <div class="ucard"><span class="ini" aria-hidden="true">AD</span><div><b>Admin</b><span>Admin piket live</span></div></div>
+      <button type="button" class="btn ghost" id="pwBtn">Ganti password</button>
       <button type="button" class="btn logout" id="logoutBtn"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-logout"/></svg>Keluar</button>
     </div>
   </aside>
@@ -558,6 +562,25 @@
     <div class="row">
       <button class="btn" value="cancel" id="dlgCancel">Batal</button>
       <button class="btn stop" value="ok" id="dlgOk"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pwDlg" aria-labelledby="pwTitle">
+  <form id="pwForm" class="pwform">
+    <h2 id="pwTitle">Ganti password admin</h2>
+    <p class="muted">Setelah diganti, login di perangkat lain otomatis keluar.</p>
+    <label class="lbl" for="pwOld">Password lama</label>
+    <input id="pwOld" type="password" autocomplete="current-password" required>
+    <label class="lbl" for="pwNew">Password baru</label>
+    <input id="pwNew" type="password" autocomplete="new-password" minlength="10" required aria-describedby="pwNewHint">
+    <p class="hint" id="pwNewHint">Minimal 10 karakter.</p>
+    <label class="lbl" for="pwNew2">Ulangi password baru</label>
+    <input id="pwNew2" type="password" autocomplete="new-password" minlength="10" required>
+    <p class="auth-err" id="pwErr" role="alert" hidden></p>
+    <div class="row">
+      <button type="button" class="btn" id="pwCancel">Batal</button>
+      <button type="submit" class="btn primary" id="pwSave">Simpan password</button>
     </div>
   </form>
 </dialog>
@@ -1040,6 +1063,24 @@ $("loginForm").addEventListener("submit", async (e) => {
     $("loginErr").hidden = false;
     $("pw").select();
   } finally { btn.disabled = false; btn.textContent = "Masuk"; }
+});
+$("pwBtn").onclick = () => {
+  $("pwForm").reset(); $("pwErr").hidden = true;
+  $("pwDlg").showModal(); $("pwOld").focus();
+};
+$("pwCancel").onclick = () => $("pwDlg").close();
+$("pwForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = (msg) => { $("pwErr").textContent = msg; $("pwErr").hidden = false; };
+  $("pwErr").hidden = true;
+  if ($("pwNew").value !== $("pwNew2").value) return err("Password baru dan ulangannya tidak sama.");
+  const btn = $("pwSave"); btn.disabled = true; btn.textContent = "Menyimpan...";
+  try {
+    await api("/api/password", {method: "POST", body: JSON.stringify({current: $("pwOld").value, new: $("pwNew").value})});
+    $("pwForm").reset(); $("pwDlg").close();
+    notify("Password admin sudah diganti.", "info");
+  } catch (e2) { if (e2.status !== 401) err(e2.message); }
+  finally { btn.disabled = false; btn.textContent = "Simpan password"; }
 });
 $("logoutBtn").onclick = async () => { await fetch("/api/logout", {method: "POST"}).catch(() => {}); showLogin(); };
 

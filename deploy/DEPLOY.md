@@ -28,6 +28,10 @@ Skrip ini (`deploy/install.sh`, lalu `deploy/server-deploy.sh`):
 7. menampilkan alamat dan **password admin awal** di akhir laporan.
 
 Password admin awal tersimpan di `/home/ubuntu/lrmlive/deploy/secrets/admin_password_initial`. Hanya user `ubuntu` yang bisa membacanya.
+Ganti password lewat dashboard: tombol **Ganti password** di bawah menu samping. Password baru tersimpan di volume data
+dan berlaku setelah restart; login di perangkat lain otomatis keluar. Lupa password: hapus password dashboard, lalu
+password awal di atas berlaku lagi:
+`cd ~/lrmlive && sudo docker compose -f deploy/docker-compose.yml exec app rm data/secrets/admin_password_hash && sudo docker compose -f deploy/docker-compose.yml restart app`.
 Skrip aman dijalankan ulang.
 
 Setelah ini tidak perlu SSH lagi: merge ke `main` sudah cukup untuk deploy.

@@ -11,6 +11,7 @@ import os
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -106,6 +107,10 @@ class Ctx:
     shopee: object | None = None  # ShopeeApp, None kalau partner_id/partner_key belum diisi
     orders: object | None = None  # MarketSync: sinkron pesanan semua toko
     tiktok: object | None = None  # TikTokApp, None kalau app_key/service_id/app_secret belum diisi
+
+
+class PackIn(BaseModel):
+    pcs_per_carton: int
 
 
 class LoginIn(BaseModel):
@@ -458,14 +463,22 @@ def create_app(ctx: Ctx) -> FastAPI:
         st = ctx.settings
         vault = getattr(ctx.orders, "vault", None)
         rows = vault.shops(include_disconnected=False) if vault is not None else []
+        from sqlalchemy import case, func
+
         with ctx.sm() as s:
             last = s.scalars(select(PushEvent).order_by(PushEvent.id.desc()).limit(1)).first()
+            plat = func.coalesce(Order.platform, "shopee")
+            counts = {(p, sid or ""): {"orders": n, "to_ship": int(t or 0)} for p, sid, n, t in s.execute(
+                select(plat, Order.shop_id, func.count(),
+                       func.sum(case((Order.status.in_(["READY_TO_SHIP", "RETRY_SHIP"]), 1), else_=0)))
+                .group_by(plat, Order.shop_id))}
         return {
             "shopee": {"configured": ctx.shopee is not None, "sandbox": "test-stable" in st.shopee_base_url,
                        "redirect_url": st.shopee_redirect_url, "push_url": st.shopee_push_url},
             "tiktok": {"configured": ctx.tiktok is not None, "redirect_url": st.tiktok_redirect_url,
                        "webhook_url": st.tiktok_webhook_url},
-            "shops": [shop_out(r) for r in rows],
+            "shops": [{**shop_out(r), **counts.get((r.platform, r.shop_id), {"orders": 0, "to_ship": 0})}
+                      for r in rows],
             "orders": ctx.orders.status() if ctx.orders is not None else None,
             "last_event": {"platform": last.platform or "shopee", "at": last.received_at.isoformat()} if last else None,
         }
@@ -583,40 +596,152 @@ def create_app(ctx: Ctx) -> FastAPI:
             spawn(ctx.orders.handle_tiktok_webhook(eid, shop_id, data))
         return Response(status_code=200)
 
-    @app.get("/api/orders", dependencies=[Depends(auth)])
-    def orders(status: str | None = None, q: str | None = None, platform: str | None = None,
-               shop: str | None = None, limit: int = 200):
+    def order_query(status=None, q=None, platform=None, shop=None, days=None, date_from=None, date_to=None):
+        """Filter yang sama untuk daftar pesanan, rekap per barang, dan unduhan CSV."""
+        stmt = select(Order)
+        if status:
+            stmt = stmt.where(Order.status.in_(status.split(",")))
+        if platform == "shopee":
+            stmt = stmt.where((Order.platform == "shopee") | Order.platform.is_(None))
+        elif platform:
+            stmt = stmt.where(Order.platform == platform)
+        if shop:
+            stmt = stmt.where(Order.shop_id == shop)
+        if q:
+            like = f"%{q.strip()}%"
+            stmt = stmt.where(Order.order_sn.ilike(like) | Order.tracking_number.ilike(like)
+                              | Order.buyer_username.ilike(like))
+        tz = timezone(timedelta(hours=7))  # tanggal dihitung dalam WIB
+        if days:
+            start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=int(days) - 1)
+            stmt = stmt.where(Order.create_time >= start)
+        if date_from:
+            stmt = stmt.where(Order.create_time >= datetime.fromisoformat(date_from).replace(tzinfo=tz))
+        if date_to:
+            stmt = stmt.where(Order.create_time < datetime.fromisoformat(date_to).replace(tzinfo=tz) + timedelta(days=1))
+        return stmt
+
+    def shop_names(s) -> dict:
         from ..db import MarketShop
 
+        return {(m.platform, m.shop_id): m.name for m in s.scalars(select(MarketShop))}
+
+    def order_out(o: Order, names: dict) -> dict:
+        plat = o.platform or "shopee"
+        return {"order_sn": o.order_id or o.order_sn, "platform": plat, "shop_id": o.shop_id,
+                "shop_name": names.get((plat, o.shop_id or ""), "") or "",
+                "status": o.status, "raw_status": o.raw_status,
+                "create_time": as_utc(o.create_time).isoformat(),
+                "update_time": as_utc(o.update_time).isoformat() if o.update_time else None,
+                "ship_by_date": as_utc(o.ship_by_date).isoformat() if o.ship_by_date else None,
+                "total_amount": o.total_amount, "currency": o.currency, "cod": o.cod,
+                "buyer": o.buyer_username, "carrier": o.shipping_carrier,
+                "tracking_number": o.tracking_number, "items": o.items or []}
+
+    @app.get("/api/orders", dependencies=[Depends(auth)])
+    def orders(status: str | None = None, q: str | None = None, platform: str | None = None,
+               shop: str | None = None, days: int | None = None, date_from: str | None = None,
+               date_to: str | None = None, limit: int = 200):
         with ctx.sm() as s:
-            names = {(m.platform, m.shop_id): m.name for m in s.scalars(select(MarketShop))}
-            stmt = select(Order)
-            if status:
-                stmt = stmt.where(Order.status.in_(status.split(",")))
-            if platform == "shopee":
-                stmt = stmt.where((Order.platform == "shopee") | Order.platform.is_(None))
-            elif platform:
-                stmt = stmt.where(Order.platform == platform)
-            if shop:
-                stmt = stmt.where(Order.shop_id == shop)
-            if q:
-                like = f"%{q.strip()}%"
-                stmt = stmt.where(Order.order_sn.ilike(like) | Order.tracking_number.ilike(like)
-                                  | Order.buyer_username.ilike(like))
+            names = shop_names(s)
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
             rows = s.scalars(stmt.order_by(Order.create_time.desc()).limit(min(limit, 500)))
-            out = []
-            for o in rows:
-                plat = o.platform or "shopee"
-                out.append({"order_sn": o.order_id or o.order_sn, "platform": plat, "shop_id": o.shop_id,
-                            "shop_name": names.get((plat, o.shop_id or ""), "") or "",
-                            "status": o.status, "raw_status": o.raw_status,
-                            "create_time": o.create_time.isoformat(),
-                            "update_time": o.update_time.isoformat() if o.update_time else None,
-                            "ship_by_date": o.ship_by_date.isoformat() if o.ship_by_date else None,
-                            "total_amount": o.total_amount, "currency": o.currency, "cod": o.cod,
-                            "buyer": o.buyer_username, "carrier": o.shipping_carrier,
-                            "tracking_number": o.tracking_number, "items": o.items or []})
-            return out
+            return [order_out(o, names) for o in rows]
+
+    @app.get("/api/orders.csv", dependencies=[Depends(auth)])
+    def orders_csv(status: str | None = None, q: str | None = None, platform: str | None = None,
+                   shop: str | None = None, days: int | None = None, date_from: str | None = None,
+                   date_to: str | None = None):
+        import csv
+        import io
+
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["no_pesanan", "platform", "toko", "tanggal", "status", "pembeli", "kode_barang", "produk",
+                    "varian", "pcs", "harga", "total_pesanan", "kurir", "resi"])
+        with ctx.sm() as s:
+            names = shop_names(s)
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
+            for o in s.scalars(stmt.order_by(Order.create_time.desc()).limit(10000)):
+                d = order_out(o, names)
+                for it in d["items"] or [{}]:
+                    w.writerow([d["order_sn"], d["platform"], d["shop_name"] or d["shop_id"], d["create_time"],
+                                d["status"], d["buyer"] or "", it.get("sku", ""), it.get("name", ""),
+                                it.get("variant", ""), it.get("qty", ""), it.get("price", ""), d["total_amount"],
+                                d["carrier"] or "", d["tracking_number"] or ""])
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": 'attachment; filename="pesanan.csv"'})
+
+    @app.get("/api/orders/rekap", dependencies=[Depends(auth)])
+    def orders_rekap(status: str | None = None, q: str | None = None, platform: str | None = None,
+                     shop: str | None = None, days: int | None = None, date_from: str | None = None,
+                     date_to: str | None = None):
+        """Rekap per kode barang: pesanan, pembeli, pcs, nominal, dan karton. Pesanan batal tidak dihitung
+        kecuali filter status memintanya."""
+        from ..db import SkuPack
+
+        skip = set() if status else {"CANCELLED", "IN_CANCEL", "TO_RETURN", "UNPAID"}
+        groups: dict[str, dict] = {}
+        with ctx.sm() as s:
+            names = shop_names(s)
+            packs = {p.sku: p.pcs_per_carton for p in s.scalars(select(SkuPack))}
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
+            n_orders = 0
+            for o in s.scalars(stmt.order_by(Order.create_time.desc()).limit(20000)):
+                if o.status in skip:
+                    continue
+                n_orders += 1
+                d = order_out(o, names)
+                items = d["items"] or []
+                fallback = (o.total_amount or 0) / max(1, sum(int(i.get("qty") or 0) for i in items))
+                for it in items:
+                    sku = (it.get("sku") or "").strip() or f"tanpa-kode:{it.get('name', '')}"
+                    g = groups.setdefault(sku, {"sku": sku, "name": it.get("name", ""), "variants": set(),
+                                                "orders": [], "buyers": {}, "pcs": 0, "nominal": 0.0})
+                    qty = int(it.get("qty") or 0)
+                    price = it.get("price")
+                    amount = float(price) * qty if price not in (None, "") else fallback * qty
+                    if it.get("variant"):
+                        g["variants"].add(it["variant"])
+                    g["pcs"] += qty
+                    g["nominal"] += amount
+                    buyer = d["buyer"] or "(tanpa nama)"
+                    b = g["buyers"].setdefault(buyer, {"name": buyer, "pcs": 0, "nominal": 0.0, "orders": 0})
+                    b["pcs"] += qty
+                    b["nominal"] += amount
+                    b["orders"] += 1
+                    g["orders"].append({"order_sn": d["order_sn"], "buyer": d["buyer"], "platform": d["platform"],
+                                        "shop_name": d["shop_name"], "create_time": d["create_time"],
+                                        "status": d["status"], "pcs": qty, "nominal": amount})
+        rows = []
+        for g in groups.values():
+            per = packs.get(g["sku"])
+            rows.append({"sku": g["sku"], "name": g["name"], "variants": sorted(g["variants"]),
+                         "order_count": len({o["order_sn"] for o in g["orders"]}), "pcs": g["pcs"],
+                         "nominal": round(g["nominal"], 2), "pcs_per_carton": per,
+                         "cartons": (g["pcs"] // per) if per else None, "loose_pcs": (g["pcs"] % per) if per else None,
+                         "buyers": sorted(g["buyers"].values(), key=lambda b: -b["nominal"]),
+                         "orders": g["orders"][:200]})
+        rows.sort(key=lambda r: -r["nominal"])
+        return {"rows": rows, "totals": {
+            "orders": n_orders, "skus": len(rows), "pcs": sum(r["pcs"] for r in rows),
+            "nominal": round(sum(r["nominal"] for r in rows), 2),
+            "cartons": sum(r["cartons"] or 0 for r in rows),
+            "skus_without_carton": sum(1 for r in rows if not r["pcs_per_carton"])}}
+
+    @app.put("/api/sku-packs/{sku:path}")
+    def set_pack(sku: str, body: PackIn, me: AdminUser = Depends(auth)):
+        from ..db import SkuPack
+
+        if not 1 <= body.pcs_per_carton <= 100000:
+            raise HTTPException(400, "Isi per karton harus 1 sampai 100.000")
+        with ctx.sm() as s:
+            row = s.get(SkuPack, sku) or SkuPack(sku=sku, pcs_per_carton=body.pcs_per_carton)
+            row.pcs_per_carton, row.updated_by, row.updated_at = body.pcs_per_carton, me.username, utcnow()
+            s.add(row)
+            s.commit()
+        audit(me, "isi per karton", f"{sku}: {body.pcs_per_carton} pcs")
+        return {"ok": True}
 
     @app.post("/api/orders/sync", dependencies=[Depends(auth)])
     async def orders_sync():

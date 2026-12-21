@@ -328,3 +328,35 @@ def test_not_configured(settings, sm, monkeypatch):
     assert c.get("/tiktok/connect", follow_redirects=False).status_code == 409
     assert c.post("/shopee/push", content=b"{}").status_code == 401
     assert c.post("/tiktok/webhook", content=b"{}").status_code == 401
+
+
+def test_rekap_per_sku_with_cartons_and_csv(settings, sm, monkeypatch):
+    fake = FakeShopee()
+    fake.orders["D4"] = detail("D4", "READY_TO_SHIP", buyer_username="sari", item_list=[
+        {"item_id": 1, "model_id": 2, "item_name": "Kaos", "model_name": "Hitam L", "model_sku": "KS-HL",
+         "model_quantity_purchased": 10, "model_discounted_price": 70000.0},
+        {"item_id": 3, "model_id": 4, "item_name": "Topi", "model_name": "", "model_sku": "TP-01",
+         "model_quantity_purchased": 1, "model_discounted_price": 20000.0}])
+    fake.orders["E5"] = detail("E5", "CANCELLED")  # batal: tidak dihitung
+    app, market, _ = make_market(sm, fake)
+    c = app_client(settings, sm, monkeypatch, app, market)
+    login(c)
+    c.post("/api/orders/sync")
+    r = c.get("/api/orders/rekap").json()
+    ks = next(x for x in r["rows"] if x["sku"] == "KS-HL")
+    # A1, B2, C3: 2 pcs @75.000 dari budi; D4: 10 pcs @70.000 dari sari
+    assert ks["pcs"] == 16 and ks["nominal"] == 6 * 75000 + 10 * 70000 and ks["order_count"] == 4
+    assert [b["name"] for b in ks["buyers"]] == ["sari", "budi"] and ks["buyers"][0]["pcs"] == 10
+    assert ks["cartons"] is None and r["totals"]["skus_without_carton"] == 2
+    assert r["rows"][0]["sku"] == "KS-HL"  # urut nominal terbesar
+    assert c.put("/api/sku-packs/KS-HL", json={"pcs_per_carton": 0}).status_code == 400
+    assert c.put("/api/sku-packs/KS-HL", json={"pcs_per_carton": 12}).json() == {"ok": True}
+    ks = next(x for x in c.get("/api/orders/rekap").json()["rows"] if x["sku"] == "KS-HL")
+    assert (ks["pcs_per_carton"], ks["cartons"], ks["loose_pcs"]) == (12, 1, 4)
+    assert c.get("/api/orders/rekap?shop=999").json()["rows"] == []
+    assert c.get("/api/orders?days=1").json() == []  # semua pesanan uji dibuat Desember 2025
+    assert len(c.get("/api/orders?date_from=2025-12-06&date_to=2025-12-06").json()) == 5
+    csv_text = c.get("/api/orders.csv").text
+    assert csv_text.splitlines()[0].startswith("no_pesanan,platform,toko") and "TP-01" in csv_text
+    shops = c.get("/api/shops").json()["shops"]
+    assert shops[0]["orders"] == 5 and shops[0]["to_ship"] == 2

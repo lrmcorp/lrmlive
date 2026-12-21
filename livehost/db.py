@@ -193,6 +193,16 @@ class Order(Base):
     raw_status: Mapped[str | None] = mapped_column(String(40), nullable=True)  # status asli platform
 
 
+class SkuPack(Base):
+    """Isi per karton untuk satu kode barang (SKU), dipakai rekap pesanan per barang."""
+
+    __tablename__ = "sku_pack"
+    sku: Mapped[str] = mapped_column(String(120), primary_key=True)
+    pcs_per_carton: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PushEvent(Base):
     """Notifikasi dari Shopee (push) atau TikTok Shop (webhook) yang lolos cek tanda tangan."""
 

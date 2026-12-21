@@ -120,11 +120,12 @@ def test_one_login_connects_every_shop_and_syncs(sm):
             "tiktok", "7001", "5001", "READY_TO_SHIP", "AWAITING_SHIPMENT")
         assert o.items == [{"item_id": "P1", "model_id": "S1", "name": "Kaos", "variant": "Hitam, L",
                             "sku": "KS-HL", "qty": 2, "price": 75000.0}]
-        assert o.total_amount == 150000.0 and o.buyer_username is None and o.package_number == "PK5001"
+        assert o.total_amount == 150000.0 and o.buyer_username == "Budi" and o.package_number == "PK5001"
         o2 = s.get(Order, "tiktok:5002")
         assert o2.status == "SHIPPED" and o2.tracking_number == "JX123" and o2.shipping_carrier == "J&T"
         assert s.get(Order, "tiktok:6001").shop_id == "7002"
-        assert "Jl. Contoh" not in json.dumps([str(getattr(o, c.name)) for c in Order.__table__.columns])
+        stored = json.dumps([str(getattr(o, c.name)) for c in Order.__table__.columns])
+        assert "Jl. Contoh" not in stored and "0812" not in stored
         assert all("tt-at" not in (m.token_enc or "") for m in s.query(MarketShop))
 
 

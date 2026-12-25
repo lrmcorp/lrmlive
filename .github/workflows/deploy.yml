@@ -73,7 +73,8 @@ jobs:
         run: |
           $SSH "$VPS" 'set -e
             [ -d ~/lrmlive/.git ] || git clone -q https://github.com/lrmcorp/lrmlive.git ~/lrmlive
-            cd ~/lrmlive && git fetch -q origin main && git merge -q --ff-only origin/main
+            cd ~/lrmlive && git rev-parse HEAD > .git/lrmlive-prev
+            git fetch -q origin main && git merge -q --ff-only origin/main
             git log -1 --format="server di %h %s"'
 
       - name: Write secrets on the server
@@ -116,7 +117,9 @@ jobs:
       # dan update otomatis kalau belum ada.
       - name: Build, start and verify on the server
         if: steps.key.outputs.ready == 'true'
-        run: $SSH "$VPS" 'sudo -n env LRMLIVE_SHOW_PASSWORD=0 bash ~/lrmlive/deploy/server-deploy.sh'
+        run: |
+          [[ "$LRMLIVE_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::LRMLIVE_DOMAIN tidak valid"; exit 1; }
+          $SSH "$VPS" "sudo -n env LRMLIVE_SHOW_PASSWORD=0 LRMLIVE_DOMAIN=$LRMLIVE_DOMAIN bash ~/lrmlive/deploy/server-deploy.sh"
 
       # Alamat cadangan sslip.io tidak butuh record DNS, jadi bisa dibuka sebelum live.hasseedev.com siap.
       - name: Verify public HTTPS

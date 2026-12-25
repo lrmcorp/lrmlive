@@ -604,9 +604,20 @@ def create_app(ctx: Ctx) -> FastAPI:
             spawn(ctx.orders.run_once("shopee"))
         return back("shopee", True, ", ".join(names))
 
+    async def small_body(request: Request, limit: int = 1_000_000) -> bytes:
+        """Notifikasi platform kecil; tolak badan besar sebelum dibaca seluruhnya ke memori."""
+        if int(request.headers.get("content-length") or 0) > limit:
+            raise HTTPException(413, "Terlalu besar")
+        buf = bytearray()
+        async for chunk in request.stream():
+            buf += chunk
+            if len(buf) > limit:
+                raise HTTPException(413, "Terlalu besar")
+        return bytes(buf)
+
     @app.post("/shopee/push")
     async def shopee_push(request: Request):
-        body = await request.body()
+        body = await small_body(request)
         if ctx.shopee is None or not ctx.shopee.verify_push(ctx.settings.shopee_push_url, body,
                                                             request.headers.get("authorization")):
             raise HTTPException(401, "Tanda tangan push tidak cocok")
@@ -651,7 +662,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.post("/tiktok/webhook")
     async def tiktok_webhook(request: Request):
-        body = await request.body()
+        body = await small_body(request)
         if ctx.tiktok is None or not ctx.tiktok.verify_webhook(body, request.headers.get("authorization")):
             raise HTTPException(401, "Tanda tangan webhook tidak cocok")
         try:

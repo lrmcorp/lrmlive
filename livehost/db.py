@@ -163,7 +163,7 @@ class MarketShop(Base):
 
 
 class Order(Base):
-    """Pesanan Shopee dan TikTok Shop. Data pembeli disimpan seminimal mungkin: hanya username, tanpa alamat atau
+    """Pesanan Shopee dan TikTok Shop. Data pembeli disimpan seminimal mungkin: nama pembeli (username Shopee atau nama penerima TikTok), tanpa alamat atau
     telepon.
 
     Kunci order_sn: no. pesanan Shopee apa adanya (data lama tetap cocok), dan "tiktok:<id>" untuk TikTok Shop.

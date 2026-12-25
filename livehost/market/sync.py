@@ -26,8 +26,15 @@ PUSH_AUTH_EXPIRING = 12
 LOGIN_PATHS = ("/api/v2/auth/access_token/get", "/api/v2/token/refresh")
 
 
+TRANSIENT = ("server", "busy", "inner", "internal", "limit", "too_many", "too many", "network", "timeout", "rate")
+
+
 def needs_login(exc: Exception | None) -> bool:
-    return isinstance(exc, (ShopeeError, TikTokError)) and exc.path in LOGIN_PATHS
+    """Hanya penolakan izin di jalur token yang berarti harus login ulang; gangguan server sementara tidak."""
+    if not isinstance(exc, (ShopeeError, TikTokError)) or exc.path not in LOGIN_PATHS:
+        return False
+    text = f"{getattr(exc, 'error', '')} {getattr(exc, 'code', '')} {exc.message}".lower()
+    return not any(w in text for w in TRANSIENT)
 
 
 class MarketSync:

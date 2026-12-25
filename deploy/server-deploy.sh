@@ -49,16 +49,43 @@ if [ "${resolved% }" = 43.152.240.47 ]; then ok "DNS $DOMAIN -> 43.152.240.47"
 else warn "DNS $DOMAIN belum mengarah ke 43.152.240.47 (sekarang: '${resolved:-tidak ada}'). Sementara pakai https://$FALLBACK"; fi
 
 step "2/6 Bangun dan nyalakan container (pertama kali beberapa menit)"
-sudo -u "$OWNER" bash deploy/vps-up.sh || fail "container tidak sehat; log-nya ada di atas"
+if ! sudo -u "$OWNER" bash deploy/vps-up.sh; then
+  prev="$(cat .git/lrmlive-prev 2>/dev/null || true)"
+  if [ -n "$prev" ] && [ "$prev" != "$(git rev-parse HEAD)" ]; then
+    # Kembali ke versi sebelumnya dan tandai versi ini supaya update otomatis tidak mencobanya lagi.
+    sudo -u "$OWNER" sh -c "git rev-parse HEAD > .git/lrmlive-bad-sha"
+    sudo -u "$OWNER" git reset --hard --quiet "$prev"
+    sudo -u "$OWNER" bash deploy/vps-up.sh && echo "Kembali ke versi $prev." >&2
+  fi
+  fail "container tidak sehat; log-nya ada di atas"
+fi
 ok "container lrmlive sehat"
 
 step "3/6 Situs Caddy"
 src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$CADDY")"
 [ -n "$src" ] && [ -f "$src" ] || fail "Caddyfile yang dipasang ke $CADDY tidak ditemukan"
+# Caddyfile dipakai bersama semua situs: ubahan dicek dulu di salinan, baru ditulis ke file aslinya.
+valid() {
+  local envs=() log
+  log="$(mktemp)"
+  while IFS= read -r e; do [ -n "$e" ] && envs+=(-e "$e"); done \
+    < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CADDY")
+  if docker run --rm "${envs[@]}" -v "$1:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
+      caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>"$log"; then
+    rm -f "$log"
+  else
+    cat "$log" >&2; rm -f "$log"; return 1
+  fi
+}
 if ! serves_domain < "$src"; then
   # lrmcorp/ln main membawa blok yang sama, jadi deploy ln berikutnya tidak menghapusnya.
+  cand="$(mktemp)"
+  cp "$src" "$cand"
+  printf '\n# lrmlive (Host AI Live), deployed separately from lrmcorp/lrmlive onto the lnint-edge network.\n%s\n' "$BLOCK" >> "$cand"
+  valid "$cand" || { rm -f "$cand"; fail "Blok baru membuat Caddyfile tidak valid; file asli tidak diubah"; }
   cp "$src" "$src.bak.$(date +%s)"
-  printf '\n# lrmlive (Host AI Live), deployed separately from lrmcorp/lrmlive onto the lnint-edge network.\n%s\n' "$BLOCK" >> "$src"
+  cat "$cand" > "$src"  # tulis di tempat: file ini di-bind ke container, inode-nya harus tetap
+  rm -f "$cand"
   echo "Blok $DOMAIN ditambahkan ke $src (cadangan ada di sebelahnya)."
 fi
 # Yang dicek adalah konfigurasi yang sedang dipakai Caddy (admin API), bukan isi file: file yang ditambah di tempat
@@ -67,12 +94,7 @@ loaded() { docker exec "$CADDY" wget -qO- http://localhost:2019/config/apps/http
 if loaded; then
   ok "Caddy sudah melayani $DOMAIN"
 else
-  envs=()
-  while IFS= read -r e; do case "$e" in SITE_DOMAIN=*|AGENT_DOMAIN=*|LEGACY_*=*) envs+=(-e "$e");; esac; done \
-    < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CADDY")
-  docker run --rm "${envs[@]}" -v "$src:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
-    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>/tmp/lrmlive-caddy-check.txt \
-    || { cat /tmp/lrmlive-caddy-check.txt >&2; fail "Caddyfile tidak valid; Caddy TIDAK di-restart"; }
+  valid "$src" || fail "Caddyfile tidak valid; Caddy TIDAK di-restart"
   docker restart "$CADDY" >/dev/null || fail "Caddy gagal restart"
   for _ in 1 2 3 4 5 6; do sleep 5; loaded && break; done
   loaded || fail "Caddy sudah restart tapi situs $DOMAIN belum termuat"

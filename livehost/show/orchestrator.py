@@ -38,10 +38,7 @@ class RuleViolation(RuntimeError):
     pass
 
 
-def spoken_name(username: str) -> str:
-    """'rina_21' -> 'rina' agar enak diucapkan; nama asli tetap disimpan di log."""
-    cleaned = re.sub(r"[\d_.\-]+$", "", username).replace("_", " ").replace(".", " ").strip()
-    return cleaned or username
+from ..textutil import spoken_name  # noqa: E402  (dipakai juga oleh mesin balas komentar)
 
 
 def ensure_avatar_binding(sm, avatar_id: str, shop_id: int) -> None:

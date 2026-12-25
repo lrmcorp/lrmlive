@@ -656,7 +656,7 @@
                 <button type="button" class="chipbtn" data-status="SHIPPED,TO_CONFIRM_RECEIVE" aria-pressed="false">Dikirim</button>
                 <button type="button" class="chipbtn" data-status="COMPLETED" aria-pressed="false">Selesai</button>
                 <button type="button" class="chipbtn" data-status="IN_CANCEL,CANCELLED,TO_RETURN" aria-pressed="false">Batal dan retur</button>
-                <button type="button" class="chipbtn" data-status="UNPAID" aria-pressed="false">Belum dibayar</button>
+                <button type="button" class="chipbtn" data-status="UNPAID,ON_HOLD" aria-pressed="false">Belum dibayar atau ditahan</button>
               </div>
               <div class="search">
                 <label class="sr-only" for="orderQ">Cari pesanan</label>
@@ -1174,7 +1174,8 @@ $("reportBtn").onclick = () => busy($("reportBtn"), "Memuat...", async () => {
 const ORDER_STATUS = {UNPAID: ["belum dibayar", ""], READY_TO_SHIP: ["perlu dikirim", "warn"],
   PROCESSED: ["siap diserahkan ke kurir", "info"], RETRY_SHIP: ["kirim ulang", "warn"], SHIPPED: ["dikirim", "info"],
   TO_CONFIRM_RECEIVE: ["sampai, menunggu konfirmasi", "info"], COMPLETED: ["selesai", "ok"],
-  IN_CANCEL: ["proses batal", "bad"], CANCELLED: ["batal", "bad"], TO_RETURN: ["retur", "bad"]};
+  IN_CANCEL: ["proses batal", "bad"], CANCELLED: ["batal", "bad"], TO_RETURN: ["retur", "bad"],
+  ON_HOLD: ["ditahan, masa batal pembeli", ""]};
 const dateTime = (iso) => iso ? new Date(iso).toLocaleString("id-ID", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: TZ}) : "-";
 const PLATFORM = {shopee: "Shopee", tiktok: "TikTok"};
 const TT_RAW = {ON_HOLD: "ditahan TikTok, belum bisa dikirim", AWAITING_COLLECTION: "menunggu dijemput kurir",

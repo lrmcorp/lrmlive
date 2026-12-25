@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Workflow deploy dan timer update otomatis bisa jalan bersamaan; yang kedua menunggu.
-exec 9>/tmp/lrmlive-deploy.lock
+exec 9>.git/lrmlive-deploy.lock  # di repo milik user deploy, bukan /tmp yang bisa ditebak
 flock 9
 
 umask 077

@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
 from ..kb.store import FactPack, KnowledgeBase
 from .llm import LLM, LLMError
 from .prompts import REPLY_SCHEMA, reply_system
+from ..textutil import spoken_name
 from .validator import validate
 
 log = logging.getLogger(__name__)
 
 
 def escalation_line(username: str) -> str:
+    username = spoken_name(username)
     return f"Kak {username}, pertanyaannya aku cek ke admin dulu ya, ditunggu sebentar."
 
 
@@ -56,13 +59,16 @@ class ReplyEngine:
         if out.get("needs_admin") or not draft:
             return self._escalate(username, out.get("admin_note") or "fakta tidak cukup", t0, pack)
 
-        # Pastikan nama penanya disebut.
-        if username.lower() not in draft.lower():
-            draft = f"Kak {username}, {draft[0].lower() + draft[1:]}"
+        # Pastikan nama penanya disebut, dalam bentuk yang aman diucapkan (tanpa angka dari username).
+        name = spoken_name(username)
+        if username.lower() in draft.lower() and name.lower() != username.lower():
+            draft = re.sub(re.escape(username), name, draft, flags=re.IGNORECASE)
+        if name.lower() not in draft.lower():
+            draft = f"Kak {name}, {draft[0].lower() + draft[1:]}"
 
         known = pack.by_id()
         used = [i for i in out.get("used_fact_ids", []) if i in known]
-        check = validate(draft, pack, comment=f"{comment} {username}")
+        check = validate(draft, pack, comment=comment)
         if not check.ok:
             log.info("Jawaban ditolak validator: %s | %s", draft, check.reasons)
             res = self._escalate(username, "validator: " + "; ".join(check.reasons), t0, pack)

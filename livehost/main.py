@@ -160,16 +160,17 @@ async def cmd_run(args) -> None:
     tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
     avatar = LiveTalkingAvatar(s.livetalking_url, s.livetalking_session) if s.avatar_provider == "livetalking" \
         else NullAvatar()
-    compositor = None
-    if s.compositor_enabled:
-        from .media.compositor import Compositor
+    # Aturan 2: label "AI" hanya ditanam oleh compositor. Tanpa compositor, live sungguhan tidak boleh mulai.
+    if not s.compositor_enabled:
+        raise SystemExit("COMPOSITOR_ENABLED=1 wajib untuk live: label AI ditanam di video oleh compositor.")
+    from .media.compositor import Compositor
 
-        compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
+    compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
     orch, bus = build(s, sm, client, make_llm(s), tts, avatar, compositor, kb_job)
-    await orch.start(args.title)
-    tasks = [asyncio.create_task(orch.wait()), asyncio.create_task(kb_job.run_forever()),
-             asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
     try:
+        await orch.start(args.title)
+        tasks = [asyncio.create_task(orch.wait()), asyncio.create_task(kb_job.run_forever()),
+                 asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
         await asyncio.gather(*tasks)
     finally:
         await orch.emergency_stop("proses dihentikan")
@@ -282,6 +283,9 @@ async def cmd_auth(args) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # httpx mencatat URL lengkap, termasuk access_token, sign, dan app_secret di query: jangan masuk log.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     p = argparse.ArgumentParser(prog="livehost")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo", help="simulasi lengkap tanpa akun")

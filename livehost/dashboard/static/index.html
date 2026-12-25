@@ -970,6 +970,9 @@ function showLogin() {
   clearInterval(ui.tick);
   clearTimeout(ui.reconnect);
   ui.me = null;
+  // Data akun sebelumnya tidak boleh tertinggal di layar; status direset supaya login berikutnya memuat ulang daftar.
+  ui.state = "idle"; ui.sessionId = null; ui.connected = false;
+  for (const id of ["queue", "comments", "utterances", "report", "orders", "rekap", "shops", "users", "audit", "notices"]) $(id).replaceChildren();
   ($("user").value ? $("pw") : $("user")).focus();
 }
 function showApp() { $("login").hidden = true; $("app").hidden = false; $("tabbar").hidden = false; }
@@ -1550,7 +1553,11 @@ async function startShop() {
 function connect() {
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ui.ws = ws;
-  ws.onopen = () => { $("conn").textContent = "Tersambung ke server"; };
+  ws.onopen = () => {
+    $("conn").textContent = "Tersambung ke server";
+    if (ui.connected) loadLists();  // sambungan ulang: ambil kejadian yang terlewat selama terputus
+    ui.connected = true;
+  };
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     switch (ev.type) {
@@ -1597,7 +1604,7 @@ async function start(me) {
   showView(false);
   tick(); clearInterval(ui.tick); ui.tick = setInterval(tick, 30000);
   $("conn").textContent = "Menyambung...";
-  try { setState(await api("/api/state")); } catch (e) { if (e.status !== 401) notify(e.message); return; }
+  try { setState(await api("/api/state")); } catch (e) { if (e.status === 401) return; notify(e.message); }
   if (ui.state === "idle") await loadLists();
   startShop();
   connect();
@@ -1619,7 +1626,10 @@ $("loginForm").addEventListener("submit", async (e) => {
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({username: $("user").value.trim(), password: $("pw").value})});
     if (r.status === 401) throw new Error("Nama pengguna atau password salah. Coba lagi.");
-    if (!r.ok) throw new Error(`Login gagal (kode ${r.status}).`);
+    if (!r.ok) {
+      const detail = (await r.json().catch(() => ({}))).detail;
+      throw new Error(typeof detail === "string" ? detail : `Login gagal (kode ${r.status}).`);
+    }
     $("pw").value = "";
     start((await r.json()).user);
   } catch (err) {

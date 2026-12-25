@@ -30,10 +30,11 @@ async def sync_orders(sm, client, start: datetime, end: datetime) -> int:
         sns = [o["order_sn"] for o in resp.get("order_list", [])]
         for i in range(0, len(sns), 50):
             det = await client.get_order_detail(sns[i : i + 50])
-            n += len(upsert_orders(sm, det.get("order_list", [])))
-        if not resp.get("more"):
+            n += len(upsert_orders(sm, det.get("order_list", []), client.shop_id))
+        nxt = resp.get("next_cursor") or ""
+        if not resp.get("more") or not nxt or nxt == cursor:
             break
-        cursor = resp.get("next_cursor", "")
+        cursor = nxt
     return n
 
 
@@ -42,6 +43,11 @@ def _pct(values: list[int], q: float) -> int | None:
         return None
     values = sorted(values)
     return values[min(len(values) - 1, int(q * len(values)))]
+
+
+def _mean(values: list) -> float | None:
+    vals = [v for v in values if v is not None]
+    return round(statistics.mean(vals), 4) if vals else None
 
 
 def session_report(sm, session_id: int) -> dict:
@@ -95,7 +101,14 @@ def session_report(sm, session_id: int) -> dict:
     qs = [c for c in comments if c.category == "question"]
     lat = [c.latency_ms for c in qs if c.latency_ms is not None and c.status == "answered"]
     rdy = [c.ready_ms for c in qs if c.ready_ms is not None]
-    gmv = sum(x["gmv"] for x in hours)
+    manual = sess.manual_metrics or {}
+    # Angka manual (live manusia) menggantikan hitungan, termasuk turunannya; kalau tidak, perbandingan jadi salah.
+    gmv = float(manual.get("gmv", sum(x["gmv"] for x in hours)))
+    n_orders = int(manual.get("orders", sum(x["orders"] for x in hours)))
+    if manual.get("viewers"):
+        conversion = round(n_orders / float(manual["viewers"]), 4)
+    else:
+        conversion = _mean([x["conversion"] for x in hours])
     return {
         "session_id": session_id,
         "host_type": sess.host_type,
@@ -107,7 +120,9 @@ def session_report(sm, session_id: int) -> dict:
             "duration_h": round(dur_h, 2),
             "gmv": round(gmv, 2),
             "gmv_per_hour": round(gmv / dur_h, 2),
-            "orders": sum(x["orders"] for x in hours),
+            "orders": n_orders,
+            "conversion": conversion,
+            "avg_watch_sec": _mean([x["avg_watch_sec"] for x in hours]),
             "comments": len(comments),
             "questions": len(qs),
             "answered": sum(c.status == "answered" for c in qs),
@@ -119,7 +134,7 @@ def session_report(sm, session_id: int) -> dict:
             "ready_p50_ms": _pct(rdy, 0.5),
             "ready_p90_ms": _pct(rdy, 0.9),
             "utterances": n_utt,
-            **(sess.manual_metrics or {}),
+            **manual,
         },
     }
 

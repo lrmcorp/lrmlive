@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 CONNECTED = "terhubung"
 NEEDS_LOGIN = "perlu_login"
 DISCONNECTED = "diputus"
+EXPIRING = "Izin toko berakhir dalam 7 hari"  # awalan peringatan; bertahan sampai toko dihubungkan ulang
 
 
 class ShopVault:
@@ -110,8 +111,8 @@ class ShopVault:
         with self.sm() as s:
             row = s.scalars(select(MarketShop).where(MarketShop.platform == platform,
                                                      MarketShop.shop_id == str(shop_id))).first()
-            if row is None:
-                return
+            if row is None or (row.status == DISCONNECTED and status == NEEDS_LOGIN):
+                return  # toko yang sudah diputus pemilik tidak muncul lagi karena push atau sinkron yang terlambat
             row.status, row.last_error = status, error
             if status == DISCONNECTED:
                 row.token_enc, row.access_expire_at = None, None  # token dibuang, bukan sekadar disembunyikan
@@ -121,9 +122,11 @@ class ShopVault:
         with self.sm() as s:
             row = s.scalars(select(MarketShop).where(MarketShop.platform == platform,
                                                      MarketShop.shop_id == str(shop_id))).first()
-            if row is None:
+            if row is None or row.status == DISCONNECTED:
                 return
-            row.last_sync_at, row.last_error = utcnow(), error
+            row.last_sync_at = utcnow()
+            if error is not None or not (row.last_error or "").startswith(EXPIRING):
+                row.last_error = error
             if error is None:
                 row.last_sync_count = count
             s.commit()

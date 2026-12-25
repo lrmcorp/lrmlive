@@ -74,7 +74,12 @@ class PiperTTS:
                 self.binary, "--model", self.model, "--output_file", str(out),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
-            _, err = await proc.communicate(text.encode("utf-8"))
+            try:
+                _, err = await asyncio.wait_for(proc.communicate(text.encode("utf-8")), timeout=30)
+            except BaseException:  # dipotong atau macet: jangan tinggalkan proses piper
+                if proc.returncode is None:
+                    proc.kill()
+                raise
             if proc.returncode != 0:
                 raise RuntimeError(f"piper gagal: {err.decode(errors='ignore')[:300]}")
             data = out.read_bytes()

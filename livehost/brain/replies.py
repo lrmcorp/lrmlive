@@ -11,10 +11,13 @@ from dataclasses import dataclass, field
 from ..kb.store import FactPack, KnowledgeBase
 from .llm import LLM, LLMError
 from .prompts import REPLY_SCHEMA, reply_system
+from .triage import triage
 from ..textutil import spoken_name
 from .validator import validate
 
 log = logging.getLogger(__name__)
+
+MAX_REPLY_CHARS = 500  # prompt meminta 35 kata; jauh di atas itu berarti model dipancing atau melantur
 
 
 def escalation_line(username: str) -> str:
@@ -62,13 +65,16 @@ class ReplyEngine:
         # Pastikan nama penanya disebut, dalam bentuk yang aman diucapkan (tanpa angka dari username).
         name = spoken_name(username)
         if username.lower() in draft.lower() and name.lower() != username.lower():
-            draft = re.sub(re.escape(username), name, draft, flags=re.IGNORECASE)
+            draft = re.sub(rf"(?<![\w.]){re.escape(username)}(?!\w)", name, draft, flags=re.IGNORECASE)
         if name.lower() not in draft.lower():
             draft = f"Kak {name}, {draft[0].lower() + draft[1:]}"
 
         known = pack.by_id()
         used = [i for i in out.get("used_fact_ids", []) if i in known]
         check = validate(draft, pack, comment=comment)
+        if len(draft) > MAX_REPLY_CHARS or triage(draft).category in ("spam", "abuse"):
+            check.ok = False
+            check.reasons.append("jawaban terlalu panjang, berisi tautan, atau berisi kata kasar")
         if not check.ok:
             log.info("Jawaban ditolak validator: %s | %s", draft, check.reasons)
             res = self._escalate(username, "validator: " + "; ".join(check.reasons), t0, pack)

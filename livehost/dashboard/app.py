@@ -22,9 +22,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, as_utc, utcnow
+from ..market.vault import EXPIRING
 from ..reports import compare, hours_csv, session_report
+from ..textutil import err_text
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "lh_session"
@@ -85,8 +88,8 @@ _DUMMY_HASH = hash_password(secrets.token_hex(8))
 
 def user_out(u: AdminUser) -> dict:
     return {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "role_label": ROLES.get(u.role, u.role),
-            "active": u.active, "created_at": u.created_at.isoformat() if u.created_at else None,
-            "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None}
+            "active": u.active, "created_at": as_utc(u.created_at).isoformat() if u.created_at else None,
+            "last_login_at": as_utc(u.last_login_at).isoformat() if u.last_login_at else None}
 
 
 def bootstrap_owner(sm, password_hash: str | None) -> None:
@@ -153,14 +156,27 @@ class LoginGuard:
             n, until = self.fails.get(key, (0, 0.0))
             return max(0.0, until - time.monotonic())
 
+    def begin(self, key: str) -> float:
+        """Catat satu percobaan SEBELUM password dicek; `ok` menghapusnya. Tanpa ini puluhan tebakan yang dikirim
+        bersamaan lolos semua sebelum kegagalan pertama tercatat. Mengembalikan sisa waktu tunggu kalau terkunci."""
+        with self.lock:
+            left = self.fails.get(key, (0, 0.0))[1] - time.monotonic()
+            if left > 0:
+                return left
+            self._failed(key)
+            return 0.0
+
     def failed(self, key: str) -> None:
         with self.lock:
-            n, _ = self.fails.get(key, (0, 0.0))
-            n += 1
-            until = time.monotonic() + (min(self.cap, self.base * 2 ** (n - self.free - 1)) if n > self.free else 0)
-            self.fails[key] = (n, until)
-            if len(self.fails) > 10000:  # jangan tumbuh tanpa batas
-                self.fails.pop(next(iter(self.fails)))
+            self._failed(key)
+
+    def _failed(self, key: str) -> None:
+        n, _ = self.fails.get(key, (0, 0.0))
+        n += 1
+        until = time.monotonic() + (min(self.cap, self.base * 2 ** (n - self.free - 1)) if n > self.free else 0)
+        self.fails[key] = (n, until)
+        if len(self.fails) > 10000:  # jangan tumbuh tanpa batas
+            self.fails.pop(next(iter(self.fails)))
 
     def ok(self, key: str) -> None:
         with self.lock:
@@ -174,20 +190,20 @@ def client_ip(request: Request) -> str:
 
 
 class SayIn(BaseModel):
-    text: str
+    text: str = Field(max_length=1000)
     comment_id: int | None = None
 
 
 class StopIn(BaseModel):
-    reason: str = "tombol stop darurat"
+    reason: str = Field("tombol stop darurat", max_length=200)
 
 
 class BanIn(BaseModel):
-    user_id: str
+    user_id: str = Field(max_length=64)
 
 
 def create_app(ctx: Ctx) -> FastAPI:
-    app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None, openapi_url=None)
     secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET")
     if not secret:
         import logging
@@ -234,18 +250,35 @@ def create_app(ctx: Ctx) -> FastAPI:
             raise HTTPException(409, "Live belum berjalan")
         return ctx.orchestrator
 
+    def running():
+        """Mode siaga punya orchestrator tapi belum ada live: jangan bilang berhasil padahal tidak ada yang diucapkan."""
+        o = orch()
+        if not o.running:
+            raise HTTPException(409, "Live tidak sedang berjalan")
+        return o
+
+    def same_origin(headers) -> bool:
+        origin = headers.get("origin")
+        return not origin or urlparse(origin).netloc == headers.get("host", "")
+
     @app.middleware("http")
     async def guard_headers(request: Request, call_next):
         # Aksi yang mengubah data hanya boleh dari halaman dashboard sendiri (subdomain lain tidak bisa memalsukan).
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
-            origin = request.headers.get("origin")
-            if origin and urlparse(origin).netloc != request.headers.get("host", ""):
+            if not same_origin(request.headers):
                 return PlainTextResponse("Asal permintaan tidak diizinkan", status_code=403)
         response = await call_next(request)
         response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        response.headers.setdefault("Content-Security-Policy",
+                                    "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
+        if os.environ.get("COOKIE_SECURE", "1") == "1":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")  # data pembeli tidak tinggal di cache browser
+        elif request.url.path == "/":
+            response.headers.setdefault("Cache-Control", "no-cache")  # versi baru langsung terlihat setelah deploy
         return response
 
     @app.get("/")
@@ -258,7 +291,7 @@ def create_app(ctx: Ctx) -> FastAPI:
     async def login(body: LoginIn, request: Request, response: Response):
         username = body.username.strip().lower() or "admin"
         ip = client_ip(request)
-        left = guard.wait_left(ip)
+        left = guard.begin(ip)
         if left > 0:
             raise HTTPException(429, f"Terlalu banyak percobaan login. Coba lagi dalam {int(left // 60) + 1} menit.")
 
@@ -273,7 +306,6 @@ def create_app(ctx: Ctx) -> FastAPI:
 
         u = await run_in_threadpool(check)
         if u is None:
-            guard.failed(ip)
             await asyncio.sleep(1)  # tidak menahan thread pekerja lain
             raise HTTPException(401, "Nama pengguna atau password salah")
         guard.ok(ip)
@@ -284,10 +316,9 @@ def create_app(ctx: Ctx) -> FastAPI:
     @app.post("/api/password")
     def change_password(body: PasswordIn, request: Request, response: Response, me: AdminUser = Depends(auth)):
         key = "pw:" + str(me.id)
-        if guard.wait_left(key) > 0:
+        if guard.begin(key) > 0:
             raise HTTPException(429, "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.")
         if not verify_password(body.current, me.password_hash):
-            guard.failed(key)
             raise HTTPException(400, "Password lama salah")
         guard.ok(key)
         check_new_password(body.new)
@@ -350,7 +381,10 @@ def create_app(ctx: Ctx) -> FastAPI:
                 raise HTTPException(409, f"Nama pengguna {username} sudah dipakai")
             u = AdminUser(username=username, name=name, role=body.role, password_hash=hash_password(body.password))
             s.add(u)
-            s.commit()
+            try:
+                s.commit()
+            except IntegrityError:  # dua permintaan bersamaan dengan nama yang sama
+                raise HTTPException(409, f"Nama pengguna {username} sudah dipakai")
         audit(me, "tambah akun", f"{username} ({ROLES[body.role]})")
         return user_out(u)
 
@@ -397,12 +431,12 @@ def create_app(ctx: Ctx) -> FastAPI:
     def audit_log(limit: int = Query(100, ge=1, le=500), _: AdminUser = Depends(owner)):
         with ctx.sm() as s:
             rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500)))
-            return [{"at": a.at.isoformat(), "username": a.username, "action": a.action, "detail": a.detail} for a in rows]
+            return [{"at": as_utc(a.at).isoformat(), "username": a.username, "action": a.action, "detail": a.detail} for a in rows]
 
     @app.get("/api/state", dependencies=[Depends(auth)])
     def state():
         o = ctx.orchestrator
-        if o is None:
+        if o is None or (not o.running and o.session_id is None):  # mode siaga: belum pernah live
             return {"state": "idle"}
         return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
                 "session_id": o.session_id, "is_test": ctx.settings.is_test_live, "focus_item_id": o.focus_item_id,
@@ -418,7 +452,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             rows = s.scalars(q.order_by(Comment.id.desc()).limit(limit))
             return [{"id": c.id, "username": c.username, "user_id": c.user_id, "text": c.text, "category": c.category,
                      "status": c.status, "reply": c.reply_text, "note": c.admin_note,
-                     "received_at": c.received_at.isoformat(), "latency_ms": c.latency_ms} for c in rows]
+                     "received_at": as_utc(c.received_at).isoformat(), "latency_ms": c.latency_ms} for c in rows]
 
     @app.get("/api/utterances", dependencies=[Depends(auth)])
     def utterances(session_id: int | None = None, limit: int = Query(200, ge=1, le=500)):
@@ -427,44 +461,61 @@ def create_app(ctx: Ctx) -> FastAPI:
             rows = s.scalars(select(Utterance).where(Utterance.session_id == sid)
                              .order_by(Utterance.id.desc()).limit(limit))
             return [{"id": u.id, "kind": u.kind, "text": u.text, "fact_ids": u.fact_ids, "comment_id": u.comment_id,
-                     "at": u.created_at.isoformat()} for u in rows]
+                     "at": as_utc(u.created_at).isoformat()} for u in rows]
 
+    # Rute yang menyentuh orchestrator harus async: antrean dan task asyncio tidak aman dari thread lain.
     @app.post("/api/say")
-    def say(body: SayIn, me: AdminUser = Depends(auth)):
+    async def say(body: SayIn, me: AdminUser = Depends(auth)):
         text = body.text.strip()
         if not text:
             raise HTTPException(400, "Teks kosong")
-        orch().say_manual(text, body.comment_id)
+        o = running()
+        try:
+            o.say_manual(text, body.comment_id)
+        except KeyError:
+            raise HTTPException(404, "Komentar tidak ada di live ini")
         audit(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
         return {"ok": True}
 
     @app.post("/api/comments/{cid}/ignore")
-    def ignore(cid: int, me: AdminUser = Depends(auth)):
-        orch().ignore_comment(cid)
+    async def ignore(cid: int, me: AdminUser = Depends(auth)):
+        try:
+            orch().ignore_comment(cid)
+        except KeyError:
+            raise HTTPException(404, "Komentar tidak ada di live ini")
         audit(me, "abaikan komentar", f"komentar #{cid}")
         return {"ok": True}
 
     @app.post("/api/ban")
     async def ban(body: BanIn, me: AdminUser = Depends(auth)):
-        await orch().ban_user(body.user_id)
+        o = running()
+        if not (body.user_id.isascii() and body.user_id.isdigit()):
+            raise HTTPException(400, "ID penonton tidak valid")
+        try:
+            await o.ban_user(body.user_id)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Shopee menolak blokir: {err_text(e)}")
         audit(me, "blokir penonton", body.user_id)
         return {"ok": True}
 
     @app.post("/api/pause")
-    def pause(me: AdminUser = Depends(auth)):
-        orch().pause()
+    async def pause(me: AdminUser = Depends(auth)):
+        running().pause()
         audit(me, "jeda live")
         return {"ok": True}
 
     @app.post("/api/resume")
-    def resume(me: AdminUser = Depends(auth)):
-        orch().resume()
+    async def resume(me: AdminUser = Depends(auth)):
+        running().resume()
         audit(me, "lanjutkan live")
         return {"ok": True}
 
     @app.post("/api/emergency-stop")
     async def stop(body: StopIn, me: AdminUser = Depends(auth)):
-        await orch().emergency_stop(body.reason or "tombol stop darurat")
+        o = orch()
+        if not o.running and o.shopee_session_id is None:
+            raise HTTPException(409, "Live belum berjalan")
+        await o.emergency_stop(body.reason or "tombol stop darurat")
         audit(me, "stop darurat", body.reason or "")
         return {"ok": True}
 
@@ -472,7 +523,8 @@ def create_app(ctx: Ctx) -> FastAPI:
     def sessions():
         with ctx.sm() as s:
             return [{"id": x.id, "host_type": x.host_type, "is_test": x.is_test, "title": x.title,
-                     "started_at": x.started_at.isoformat(), "ended_at": x.ended_at.isoformat() if x.ended_at else None}
+                     "started_at": as_utc(x.started_at).isoformat(),
+                     "ended_at": as_utc(x.ended_at).isoformat() if x.ended_at else None}
                     for x in s.scalars(select(LiveSession).order_by(LiveSession.id.desc()))]
 
     @app.get("/api/report/{sid}", dependencies=[Depends(auth)])
@@ -567,7 +619,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             "shops": [{**shop_out(r), **counts.get((r.platform, r.shop_id), {"orders": 0, "to_ship": 0})}
                       for r in rows],
             "orders": ctx.orders.status() if ctx.orders is not None else None,
-            "last_event": {"platform": last.platform or "shopee", "at": last.received_at.isoformat()} if last else None,
+            "last_event": {"platform": last.platform or "shopee", "at": as_utc(last.received_at).isoformat()} if last else None,
         }
 
     def find_shop(row_id: int):
@@ -610,7 +662,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         try:
             ids = await shopee().connect(code, shop_id, main_account_id, by=u.username)
         except Exception as e:  # noqa: BLE001
-            return back("shopee", False, str(e))
+            return back("shopee", False, err_text(e))
         names = [r.name or r.shop_id for r in (ctx.orders.vault.get("shopee", i) for i in ids) if r] \
             if ctx.orders is not None else [str(i) for i in ids]
         audit(u, "toko Shopee terhubung", ", ".join(names))
@@ -639,15 +691,19 @@ def create_app(ctx: Ctx) -> FastAPI:
             msg = json.loads(body or b"{}")
         except ValueError:
             raise HTTPException(400, "Body bukan JSON")
-        code = int(msg.get("code") or 0)
+        if not isinstance(msg, dict):
+            raise HTTPException(400, "Body bukan objek JSON")
+        code, shop_id = msg.get("code") or 0, msg.get("shop_id")
+        if not isinstance(code, int) or not isinstance(shop_id, int | None):
+            raise HTTPException(400, "Isi push tidak dikenali")
         data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
         with ctx.sm() as s:
-            ev = PushEvent(code=code, shop_id=msg.get("shop_id"), data=data, platform="shopee")
+            ev = PushEvent(code=code, shop_id=shop_id, data=data, platform="shopee")
             s.add(ev)
             s.commit()
             eid = ev.id
         if ctx.orders is not None:
-            spawn(ctx.orders.handle_shopee_push(eid, code, msg.get("shop_id"), data))
+            spawn(ctx.orders.handle_shopee_push(eid, code, shop_id, data))
         # Shopee hanya butuh 2xx dengan body kosong; balasan lambat atau gagal membuat push dikirim ulang.
         return Response(status_code=204)
 
@@ -666,7 +722,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         try:
             ids = await tiktok().connect(code, by=u.username)
         except Exception as e:  # noqa: BLE001
-            return back("tiktok", False, str(e))
+            return back("tiktok", False, err_text(e))
         names = [r.name or r.shop_id for r in (ctx.orders.vault.get("tiktok", i) for i in ids) if r] \
             if ctx.orders is not None else ids
         audit(u, "toko TikTok terhubung", ", ".join(names))
@@ -683,6 +739,8 @@ def create_app(ctx: Ctx) -> FastAPI:
             msg = json.loads(body or b"{}")
         except ValueError:
             raise HTTPException(400, "Body bukan JSON")
+        if not isinstance(msg, dict):
+            raise HTTPException(400, "Body bukan objek JSON")
         data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
         shop_id = str(msg.get("shop_id") or "") or None
         with ctx.sm() as s:
@@ -728,7 +786,10 @@ def create_app(ctx: Ctx) -> FastAPI:
             start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=int(days) - 1)
             stmt = stmt.where(Order.create_time >= utc(start))
         if date_from:
-            stmt = stmt.where(Order.create_time >= utc(day(date_from)))
+            try:
+                stmt = stmt.where(Order.create_time >= utc(day(date_from)))
+            except OverflowError:
+                raise HTTPException(400, "Tanggal di luar jangkauan")
         if date_to:
             try:
                 end = day(date_to) + timedelta(days=1)
@@ -773,7 +834,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
         def safe(v):
             # Cegah sel dibaca sebagai rumus di Excel atau Sheets (nama pembeli dan produk berasal dari luar).
-            if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
                 return "'" + v
             return v
 
@@ -879,12 +940,17 @@ def create_app(ctx: Ctx) -> FastAPI:
         if ctx.orders is None:
             raise HTTPException(409, "Belum ada platform yang dikonfigurasi di server")
         n = await ctx.orders.run_once()
-        errs = [f"{r.name or r.shop_id}: {r.last_error}" for r in ctx.orders.vault.shops() if r.last_error]
+        errs = [f"{r.name or r.shop_id}: {r.last_error}" for r in ctx.orders.vault.shops()
+                if r.last_error and not r.last_error.startswith(EXPIRING)]
         return {"ok": not errs, "changed": n, "errors": errs}
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         await websocket.accept()
+        # Cookie SameSite=Strict tetap terkirim dari subdomain lain di domain yang sama, jadi asal harus dicek di sini.
+        if not same_origin(websocket.headers):
+            await websocket.close(code=1008)
+            return
         if user_from(websocket.cookies.get(COOKIE)) is None:
             await websocket.close(code=4401)  # browser melihat 4401 dan kembali ke halaman login
             return

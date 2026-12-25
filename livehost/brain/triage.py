@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..textutil import ABUSE_WORDS
+
 SPAM_PATTERNS = [r"https?://", r"www\.", r"wa\.me", r"\.com\b", r"link\s*(di)?\s*bio", r"follow\s*back", r"(.)\1{6,}"]
-ABUSE_WORDS = {"anjing", "bangsat", "goblok", "tolol", "kontol", "babi", "bego", "penipu"}
 QUESTION_WORDS = {
     "berapa", "brp", "harga", "ready", "stok", "stock", "ukuran", "size", "warna", "ongkir", "cod", "retur",
     "promo", "voucher", "diskon", "bahan", "bisa", "ada", "kapan", "gimana", "bagaimana", "apa", "apakah",

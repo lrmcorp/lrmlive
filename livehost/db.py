@@ -251,7 +251,7 @@ class AuditLog(Base):
 
 
 def make_engine(url: str):
-    kwargs = {}
+    kwargs = {"pool_pre_ping": True}  # Postgres di-restart: koneksi mati diganti, bukan jadi error 500
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
     engine = create_engine(url, **kwargs)

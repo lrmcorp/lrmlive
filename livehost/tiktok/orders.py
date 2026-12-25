@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timezone
 
 from ..db import Order, utcnow
+from ..textutil import err_text
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ class TikTokOrderSync:
                 self.last_count = n
                 return n
             except Exception as e:  # noqa: BLE001 - dicatat dan ditampilkan di dashboard
-                self.last_error, self.last_exc = str(e), e
+                self.last_error, self.last_exc = err_text(e), e
                 log.warning("Sinkron pesanan TikTok %s gagal: %s", self.shop_id, e)
                 return 0
 
@@ -113,9 +114,10 @@ class TikTokOrderSync:
         while True:
             data = await self.app.search_orders(self.shop_id, start, now, page)
             n += upsert_tiktok_orders(self.sm, self.shop_id, data.get("orders") or [])
-            page = data.get("next_page_token") or ""
-            if not page:
+            nxt = data.get("next_page_token") or ""
+            if not nxt or nxt == page:  # token yang sama terus berarti halaman tidak maju
                 break
+            page = nxt
         self.last_to = now
         return n
 

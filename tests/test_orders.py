@@ -357,6 +357,6 @@ def test_rekap_per_sku_with_cartons_and_csv(settings, sm, monkeypatch):
     assert c.get("/api/orders?days=1").json() == []  # semua pesanan uji dibuat Desember 2025
     assert len(c.get("/api/orders?date_from=2025-12-06&date_to=2025-12-06").json()) == 5
     csv_text = c.get("/api/orders.csv").text
-    assert csv_text.splitlines()[0].startswith("no_pesanan,platform,toko") and "TP-01" in csv_text
+    assert csv_text.lstrip("\ufeff").splitlines()[0].startswith("no_pesanan,platform,toko") and "TP-01" in csv_text
     shops = c.get("/api/shops").json()["shops"]
-    assert shops[0]["orders"] == 5 and shops[0]["to_ship"] == 2
+    assert shops[0]["orders"] == 5 and shops[0]["to_ship"] == 3  # A1, B2 (PROCESSED), D4

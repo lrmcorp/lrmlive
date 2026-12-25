@@ -651,7 +651,7 @@
               <p class="hint" id="shopPick">Semua toko</p>
               <div class="chips" role="group" aria-label="Saring status">
                 <button type="button" class="chipbtn" data-status="" aria-pressed="true">Semua</button>
-                <button type="button" class="chipbtn" data-status="READY_TO_SHIP" aria-pressed="false">Perlu dikirim</button>
+                <button type="button" class="chipbtn" data-status="READY_TO_SHIP,PROCESSED,RETRY_SHIP" aria-pressed="false">Perlu dikirim</button>
                 <button type="button" class="chipbtn" data-status="PROCESSED,RETRY_SHIP" aria-pressed="false">Siap ke kurir</button>
                 <button type="button" class="chipbtn" data-status="SHIPPED,TO_CONFIRM_RECEIVE" aria-pressed="false">Dikirim</button>
                 <button type="button" class="chipbtn" data-status="COMPLETED" aria-pressed="false">Selesai</button>
@@ -953,6 +953,8 @@ function showLogin() {
   if (ui.ws) { ui.ws.onclose = null; ui.ws.close(); ui.ws = null; }
   clearInterval(ui.poll);
   clearInterval(ui.shopPoll);
+  clearInterval(ui.tick);
+  clearTimeout(ui.reconnect);
   ui.me = null;
   ($("user").value ? $("pw") : $("user")).focus();
 }
@@ -977,6 +979,7 @@ function setState(st) {
   if (st.is_test !== undefined) $("testBanner").hidden = !st.is_test;
   $("idleBanner").hidden = ui.state !== "idle";
   if (st.session_id) {
+    if (ui.sessionId && st.session_id !== ui.sessionId) { $("report").replaceChildren(); delete $("rState").dataset.loaded; }
     ui.sessionId = st.session_id;
     $("csvLink").href = `/api/report/${st.session_id}/csv`; $("csvLink").hidden = false;
     if ($("rState").dataset.loaded !== "1") $("rState").textContent = "Pilih Muat laporan untuk melihat angka per jam sesi ini.";
@@ -1063,7 +1066,16 @@ function prepend(list, node, max = 200) {
 
 async function loadList(list, path, render) {
   if (ui.state === "idle") { $(list).replaceChildren(); refreshEmpty(list); return; }
-  try { $(list).replaceChildren(...(await api(path)).map(render)); refreshEmpty(list); }
+  try {
+    const rows = await api(path);
+    // Simpan jawaban yang sedang diketik admin supaya tidak hilang saat daftar dimuat ulang.
+    const drafts = new Map([...$(list).querySelectorAll("li[id] textarea, li[id] input[name=text]")]
+      .filter((t) => t.value).map((t) => [t.closest("li").id, t.value]));
+    const focused = document.activeElement?.closest?.(`#${list} li[id]`)?.id;
+    $(list).replaceChildren(...rows.map(render)); refreshEmpty(list);
+    for (const [id, v] of drafts) { const t = $(id)?.querySelector("textarea, input[name=text]"); if (t) t.value = v; }
+    if (focused) $(focused)?.querySelector("textarea, input[name=text]")?.focus();
+  }
   catch (e) { if (e.status !== 401) refreshEmpty(list, `Gagal memuat: ${e.message} Muat ulang halaman untuk mencoba lagi.`); }
 }
 const loadQueue = () => loadList("queue", "/api/comments?status=escalated,skipped&limit=100", queueItem);
@@ -1128,7 +1140,7 @@ const fmtPct = (n) => n == null ? "-" : (n * 100).toLocaleString("id-ID", {maxim
 const fmtMs = (n) => n == null ? "-" : (n / 1000).toLocaleString("id-ID", {maximumFractionDigits: 1}) + " dtk";
 const fmtNum = (n) => n == null ? "-" : Number(n).toLocaleString("id-ID");
 const REPORT_COLS = [
-  ["hour", "Jam", (v) => v ? v.slice(11, 16) : "-"], ["gmv", "GMV", fmtRp], ["orders", "Pesanan", fmtNum],
+  ["hour", "Jam", (v) => v ? new Date(v).toLocaleTimeString("id-ID", {hour: "2-digit", minute: "2-digit", timeZone: TZ}) : "-"], ["gmv", "GMV", fmtRp], ["orders", "Pesanan", fmtNum],
   ["viewers", "Penonton", fmtNum], ["conversion", "Konversi", fmtPct], ["comments", "Komentar", fmtNum],
   ["questions", "Pertanyaan", fmtNum], ["answered", "Dijawab AI", fmtNum], ["escalated", "Ke admin", fmtNum],
   ["missed", "Terlewat", fmtNum], ["ready_p90_ms", "Jawaban siap p90", fmtMs],
@@ -1196,7 +1208,7 @@ function orderRow(o) {
     el("td", {"data-label": "Toko"}, el("div", {}, el("p", {textContent: o.shop_name || o.shop_id || "-"}),
       el("p", {class: "note", textContent: PLATFORM[o.platform]}))),
     el("td", {class: "items", "data-label": "Produk"}, el("div", {}, ...(items.length ? items.map((i) =>
-      el("p", {}, `${i.name}${i.variant ? " (" + i.variant + ")" : ""}`, el("span", {class: "note code", textContent: " " + (i.sku || "tanpa kode") + " · " + i.qty + " pcs"})))
+      el("p", {}, `${i.name || "-"}${i.variant ? " (" + i.variant + ")" : ""}`, el("span", {class: "note code", textContent: " " + (i.sku || "tanpa kode") + " · " + fmtNum(Number(i.qty) || 0) + " pcs"})))
       : [el("p", {textContent: "-"})]))),
     el("td", {class: "num", "data-label": "Pcs", textContent: fmtNum(pcs)}),
     el("td", {class: "num", "data-label": "Total"}, el("div", {}, el("p", {textContent: fmtRp(o.total_amount)}),
@@ -1215,8 +1227,10 @@ async function loadOrders() {
   $("csvOrders").href = "/api/orders.csv?" + params;
   if (ui.order.tab === "rekap") return loadRekap();
   params.set("limit", "500");
+  const seq = ui.order.seq = (ui.order.seq || 0) + 1;
   try {
     const rows = await api("/api/orders?" + params);
+    if (seq !== ui.order.seq) return;  // filter sudah berganti, jawaban ini basi
     $("orders").replaceChildren(...rows.map(orderRow));
     st.className = "empty"; st.hidden = rows.length > 0;
     $("oCount").textContent = rows.length ? `${fmtNum(rows.length)} pesanan${rows.length >= 500 ? " terbaru" : ""}` : "";
@@ -1224,7 +1238,7 @@ async function loadOrders() {
       ? "Tidak ada pesanan yang cocok dengan filter ini."
       : "Belum ada pesanan. Pesanan muncul setelah toko terhubung dan sinkron pertama selesai.";
   } catch (e) {
-    if (e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat pesanan: " + e.message; }
+    if (seq === ui.order.seq && e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat pesanan: " + e.message; }
   }
 }
 
@@ -1263,8 +1277,10 @@ function sortRekap(rows) {
 }
 async function loadRekap() {
   const st = $("rState2");
+  const seq = ui.order.seq = (ui.order.seq || 0) + 1;
   try {
     const r = await api("/api/orders/rekap?" + orderParams());
+    if (seq !== ui.order.seq) return;
     ui.rekap = r;
     renderRekap();
     const t = r.totals;
@@ -1277,7 +1293,7 @@ async function loadRekap() {
     st.className = "empty"; st.hidden = r.rows.length > 0;
     st.textContent = "Belum ada pesanan untuk direkap dengan filter ini.";
   } catch (e) {
-    if (e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat rekap: " + e.message; }
+    if (seq === ui.order.seq && e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat rekap: " + e.message; }
   }
 }
 function renderRekap() {
@@ -1310,10 +1326,14 @@ $("rekap").addEventListener("click", (e) => {
 });
 $("rekap").addEventListener("change", async (e) => {
   const inp = e.target.closest(".packin"); if (!inp) return;
+  if (inp.value.trim() === "") return;
   const n = Number(inp.value);
-  if (!Number.isInteger(n) || n < 1) { notify("Isi per karton harus angka bulat minimal 1."); return; }
+  if (!Number.isInteger(n) || n < 1 || n > 100000) { notify("Isi per karton harus angka bulat 1 sampai 100.000."); return; }
   try { await api("/api/sku-packs/" + encodeURIComponent(inp.dataset.sku), {method: "PUT", body: JSON.stringify({pcs_per_carton: n})});
-    announce(`Isi per karton ${inp.dataset.sku} disimpan: ${n} pcs.`); await loadRekap(); }
+    announce(`Isi per karton ${inp.dataset.sku} disimpan: ${n} pcs.`);
+    const next = document.activeElement?.classList.contains("packin") ? document.activeElement.dataset.sku : null;
+    await loadRekap();
+    if (next != null) [...$("rekap").querySelectorAll(".packin")].find((x) => x.dataset.sku === next)?.focus(); }
   catch (e2) { if (e2.status !== 401) notify("Gagal menyimpan isi per karton: " + e2.message); }
 });
 function setTab(tab) {
@@ -1409,6 +1429,10 @@ async function loadShop() {
   catch (e) { if (e.status !== 401) { $("shopState").className = "sub error"; $("shopState").textContent = "Gagal memuat toko: " + e.message; } return; }
   ui.shops = s.shops;
   const o = s.orders || {};
+  // Pulihkan fokus setelah papan digambar ulang oleh polling.
+  const fa = document.activeElement;
+  const keep = fa && (fa.dataset?.shop !== undefined ? `[data-shop="${CSS.escape(fa.dataset.shop)}"]`
+    : fa.id === "mshop" ? "#mshop" : null);
   const toShip = s.shops.reduce((n, x) => n + (x.to_ship || 0), 0);
   setCount("ship", toShip);
   const isOwner = ui.me?.role === "pemilik";
@@ -1433,7 +1457,8 @@ async function loadShop() {
   $("shopSetup").hidden = !isOwner || !urls.length;
   const st = $("shopState");
   const bad = s.shops.filter((x) => x.status !== "terhubung" || x.last_error);
-  if (bad.length) $("manageShops").open = true;
+  if (bad.length && !ui.shopsAutoOpened) { $("manageShops").open = true; ui.shopsAutoOpened = true; }
+  if (keep && document.activeElement !== fa) document.querySelector(keep)?.focus();
   st.className = bad.length ? "sub error" : "sub";
   st.textContent = !s.shops.length ? "Pesanan dari semua toko Shopee dan TikTok tampil di sini setelah toko terhubung."
     : bad.length ? `${bad.length} toko perlu dicek. Lihat Kelola toko di bawah.`
@@ -1472,6 +1497,7 @@ $("orderFilter").addEventListener("click", (e) => {
   ui.order.status = b.dataset.status;
   loadOrders();
 });
+$("orderQ").addEventListener("search", () => { if (!$("orderQ").value) loadOrders(); });
 $("syncBtn").onclick = () => busy($("syncBtn"), "Menyinkron...", async () => {
   try {
     const r = await api("/api/orders/sync", {method: "POST"});
@@ -1486,8 +1512,10 @@ function shopFromUrl() {
   const r = p.get("toko");
   if (!r) return;
   const pf = PLATFORM[p.get("platform")] || "marketplace";
-  if (r === "terhubung") notify(`Toko ${pf} terhubung: ${p.get("pesan") || ""}. Pesanan sedang disinkron.`, "info");
-  else notify(`Gagal menghubungkan toko ${pf}: ` + (p.get("pesan") || "alasan tidak diketahui"));
+  // Pesan dari alamat bisa dibuat siapa saja: batasi panjangnya dan tampilkan hanya sebagai keterangan kegagalan.
+  const msg = (p.get("pesan") || "").slice(0, 160);
+  if (r === "terhubung") { notify(`Toko ${pf} terhubung. Pesanan sedang disinkron.`, "info"); loadShop(); }
+  else notify(`Gagal menghubungkan toko ${pf}: ` + (msg || "alasan tidak diketahui"));
   history.replaceState(null, "", location.pathname + location.hash);
 }
 async function startShop() {
@@ -1504,12 +1532,16 @@ function connect() {
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     switch (ev.type) {
-      case "comment": prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
+      case "comment": if (!$("c" + ev.id)) prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
       case "comment_update": {
         const s = document.querySelector(`#c${ev.id} [data-status]`);
         if (s) { const [label, tone] = STATUS[ev.status] || [ev.status, ""]; s.className = "status " + tone; s.textContent = label; }
         if (ev.status === "skipped") loadQueue();
-        if (["ignored", "answered", "manual"].includes(ev.status)) { $("e" + ev.id)?.remove(); refreshEmpty("queue"); }
+        if (["ignored", "answered", "manual"].includes(ev.status) && $("e" + ev.id)) {
+          const item = $("e" + ev.id), typed = item.querySelector("textarea, input[name=text]")?.value;
+          item.remove(); refreshEmpty("queue");
+          if (typed) announce(`Pertanyaan ${item.dataset.name} sudah ditangani, jawaban yang sedang diketik tidak dikirim.`);
+        }
         break;
       }
       case "escalation":
@@ -1526,7 +1558,8 @@ function connect() {
   ws.onclose = (e) => {
     if (e.code === 4401) { showLogin(); return; }
     $("conn").textContent = "Terputus dari server, menyambung ulang...";
-    setTimeout(connect, 2000);
+    clearTimeout(ui.reconnect);
+    ui.reconnect = setTimeout(connect, 2000);
   };
 }
 
@@ -1540,7 +1573,7 @@ async function start(me) {
   showApp();
   setMe(me);
   showView(false);
-  tick(); setInterval(tick, 30000);
+  tick(); clearInterval(ui.tick); ui.tick = setInterval(tick, 30000);
   $("conn").textContent = "Menyambung...";
   try { setState(await api("/api/state")); } catch (e) { if (e.status !== 401) notify(e.message); return; }
   if (ui.state === "idle") await loadLists();

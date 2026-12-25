@@ -9,15 +9,18 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, as_utc, utcnow
@@ -25,6 +28,7 @@ from ..reports import compare, hours_csv, session_report
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "lh_session"
+TO_SHIP = ["READY_TO_SHIP", "PROCESSED", "RETRY_SHIP"]  # belum diserahkan ke kurir
 
 
 def hash_password(password: str) -> str:
@@ -64,11 +68,11 @@ def make_user_token(secret: str, uid: int, pw_version: int, ttl: int = 12 * 3600
 def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
     """(user id, pw_version) kalau tanda tangan cocok dan belum kedaluwarsa."""
     parts = (token or "").split(".")
-    if len(parts) != 4 or not all(p.isdigit() for p in parts[:3]):
+    if len(parts) != 4 or not all(p.isascii() and p.isdigit() for p in parts[:3]):
         return None
     body = ".".join(parts[:3])
     good = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(parts[3], good) or int(parts[2]) <= time.time():
+    if not hmac.compare_digest(parts[3].encode(), good.encode()) or int(parts[2]) <= time.time():
         return None
     return int(parts[0]), int(parts[1])
 
@@ -108,28 +112,65 @@ class Ctx:
     tiktok: object | None = None  # TikTokApp, None kalau app_key/service_id/app_secret belum diisi
 
 
+class PackIn(BaseModel):
+    pcs_per_carton: int
+
+
 class LoginIn(BaseModel):
-    username: str = "admin"
-    password: str
+    username: str = Field("admin", max_length=64)
+    password: str = Field(max_length=256)
 
 
 class UserIn(BaseModel):
-    username: str
-    name: str
+    username: str = Field(max_length=64)
+    name: str = Field(max_length=200)
     role: str = "admin"
-    password: str
+    password: str = Field(max_length=256)
 
 
 class UserPatch(BaseModel):
-    name: str | None = None
+    name: str | None = Field(None, max_length=200)
     role: str | None = None
     active: bool | None = None
-    password: str | None = None
+    password: str | None = Field(None, max_length=256)
 
 
 class PasswordIn(BaseModel):
-    current: str
-    new: str
+    current: str = Field(max_length=256)
+    new: str = Field(max_length=256)
+
+
+class LoginGuard:
+    """Batasi tebakan password per alamat IP: setelah 5 gagal, tunggu 1 menit, lalu berlipat sampai 15 menit."""
+
+    def __init__(self, free: int = 5, base: float = 60, cap: float = 900):
+        self.free, self.base, self.cap = free, base, cap
+        self.fails: dict[str, tuple[int, float]] = {}
+        self.lock = threading.Lock()
+
+    def wait_left(self, key: str) -> float:
+        with self.lock:
+            n, until = self.fails.get(key, (0, 0.0))
+            return max(0.0, until - time.monotonic())
+
+    def failed(self, key: str) -> None:
+        with self.lock:
+            n, _ = self.fails.get(key, (0, 0.0))
+            n += 1
+            until = time.monotonic() + (min(self.cap, self.base * 2 ** (n - self.free - 1)) if n > self.free else 0)
+            self.fails[key] = (n, until)
+            if len(self.fails) > 10000:  # jangan tumbuh tanpa batas
+                self.fails.pop(next(iter(self.fails)))
+
+    def ok(self, key: str) -> None:
+        with self.lock:
+            self.fails.pop(key, None)
+
+
+def client_ip(request: Request) -> str:
+    # Caddy menambahkan IP asli di akhir X-Forwarded-For; app tidak terbuka langsung ke internet.
+    xff = request.headers.get("x-forwarded-for", "")
+    return xff.split(",")[-1].strip() if xff else (request.client.host if request.client else "?")
 
 
 class SayIn(BaseModel):
@@ -147,7 +188,14 @@ class BanIn(BaseModel):
 
 def create_app(ctx: Ctx) -> FastAPI:
     app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None)
-    secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
+    secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET")
+    if not secret:
+        import logging
+
+        logging.getLogger(__name__).warning("SESSION_SECRET kosong: login akan keluar setiap server restart")
+        secret = secrets.token_hex(32)
+    guard = LoginGuard()
+    owner_lock = threading.Lock()
     # Server lama menyimpan password yang diganti dari dashboard di file ini; dipakai sekali untuk akun pertama.
     pw_file = Path(ctx.settings.data_dir) / "secrets" / "admin_password_hash"
     bootstrap_owner(ctx.sm, pw_file.read_text().strip() if pw_file.exists() else ctx.settings.admin_password_hash)
@@ -186,6 +234,20 @@ def create_app(ctx: Ctx) -> FastAPI:
             raise HTTPException(409, "Live belum berjalan")
         return ctx.orchestrator
 
+    @app.middleware("http")
+    async def guard_headers(request: Request, call_next):
+        # Aksi yang mengubah data hanya boleh dari halaman dashboard sendiri (subdomain lain tidak bisa memalsukan).
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if origin and urlparse(origin).netloc != request.headers.get("host", ""):
+                return PlainTextResponse("Asal permintaan tidak diizinkan", status_code=403)
+        response = await call_next(request)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
@@ -193,25 +255,41 @@ def create_app(ctx: Ctx) -> FastAPI:
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     @app.post("/api/login")
-    def login(body: LoginIn, response: Response):
+    async def login(body: LoginIn, request: Request, response: Response):
         username = body.username.strip().lower() or "admin"
-        with ctx.sm() as s:
-            u = s.scalars(select(AdminUser).where(AdminUser.username == username)).first()
-            ok = verify_password(body.password, u.password_hash if u else _DUMMY_HASH) and u is not None and u.active
-            if not ok:
-                time.sleep(1)
-                raise HTTPException(401, "Nama pengguna atau password salah")
-            u.last_login_at = utcnow()
-            s.commit()
+        ip = client_ip(request)
+        left = guard.wait_left(ip)
+        if left > 0:
+            raise HTTPException(429, f"Terlalu banyak percobaan login. Coba lagi dalam {int(left // 60) + 1} menit.")
+
+        def check():
+            with ctx.sm() as s:
+                u = s.scalars(select(AdminUser).where(AdminUser.username == username)).first()
+                ok = verify_password(body.password, u.password_hash if u else _DUMMY_HASH) and u is not None and u.active
+                if ok:
+                    u.last_login_at = utcnow()
+                    s.commit()
+                return u if ok else None
+
+        u = await run_in_threadpool(check)
+        if u is None:
+            guard.failed(ip)
+            await asyncio.sleep(1)  # tidak menahan thread pekerja lain
+            raise HTTPException(401, "Nama pengguna atau password salah")
+        guard.ok(ip)
         set_session(response, u)
         audit(u, "login")
         return {"ok": True, "user": user_out(u)}
 
     @app.post("/api/password")
-    def change_password(body: PasswordIn, response: Response, me: AdminUser = Depends(auth)):
+    def change_password(body: PasswordIn, request: Request, response: Response, me: AdminUser = Depends(auth)):
+        key = "pw:" + str(me.id)
+        if guard.wait_left(key) > 0:
+            raise HTTPException(429, "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.")
         if not verify_password(body.current, me.password_hash):
-            time.sleep(1)
+            guard.failed(key)
             raise HTTPException(400, "Password lama salah")
+        guard.ok(key)
         check_new_password(body.new)
         if body.new == body.current:
             raise HTTPException(400, "Password baru harus berbeda dari yang lama")
@@ -231,8 +309,17 @@ def create_app(ctx: Ctx) -> FastAPI:
         return {"logged_in": u is not None, "user": user_out(u) if u else None}
 
     @app.post("/api/logout")
-    def logout(response: Response):
-        response.delete_cookie(COOKIE)
+    def logout(request: Request, response: Response):
+        u = user_from(request.cookies.get(COOKIE))
+        if u is not None:
+            # Token tidak menyimpan sesi di server; naikkan versinya supaya cookie yang tercuri ikut mati.
+            with ctx.sm() as s:
+                row = s.get(AdminUser, u.id)
+                row.pw_version += 1
+                s.commit()
+            audit(u, "keluar")
+        response.delete_cookie(COOKIE, httponly=True, samesite="strict",
+                               secure=os.environ.get("COOKIE_SECURE", "1") == "1")
         return {"ok": True}
 
     def check_new_password(pw: str) -> None:
@@ -269,7 +356,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.patch("/api/users/{uid}")
     def edit_user(uid: int, body: UserPatch, me: AdminUser = Depends(owner)):
-        with ctx.sm() as s:
+        with owner_lock, ctx.sm() as s:  # dua pemilik saling menonaktifkan bersamaan tidak boleh lolos dua-duanya
             u = s.get(AdminUser, uid)
             if u is None:
                 raise HTTPException(404, "Akun tidak ada")
@@ -290,19 +377,24 @@ def create_app(ctx: Ctx) -> FastAPI:
                 changes.append("peran " + ROLES[body.role])
             if body.active is not None and body.active != u.active:
                 u.active = body.active
+                u.pw_version += 1  # login lama tidak hidup lagi saat akun diaktifkan kembali
                 changes.append("diaktifkan" if body.active else "dinonaktifkan")
             if body.password:
                 check_new_password(body.password)
                 u.password_hash = hash_password(body.password)
                 u.pw_version += 1
                 changes.append("reset password")
+            s.flush()
+            if not s.scalars(select(AdminUser.id).where(AdminUser.role == "pemilik", AdminUser.active)).first():
+                s.rollback()
+                raise HTTPException(400, "Harus ada minimal satu pemilik yang aktif")
             s.commit()
         if changes:
             audit(me, "ubah akun", f"{u.username}: {', '.join(changes)}")
         return user_out(u)
 
     @app.get("/api/audit")
-    def audit_log(limit: int = 100, _: AdminUser = Depends(owner)):
+    def audit_log(limit: int = Query(100, ge=1, le=500), _: AdminUser = Depends(owner)):
         with ctx.sm() as s:
             rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500)))
             return [{"at": a.at.isoformat(), "username": a.username, "action": a.action, "detail": a.detail} for a in rows]
@@ -317,7 +409,7 @@ def create_app(ctx: Ctx) -> FastAPI:
                 "stats": o.stats, "stop_reason": o.stop_reason}
 
     @app.get("/api/comments", dependencies=[Depends(auth)])
-    def comments(status: str | None = None, limit: int = 100):
+    def comments(status: str | None = None, limit: int = Query(100, ge=1, le=500)):
         o = orch()
         with ctx.sm() as s:
             q = select(Comment).where(Comment.session_id == o.session_id)
@@ -329,7 +421,7 @@ def create_app(ctx: Ctx) -> FastAPI:
                      "received_at": c.received_at.isoformat(), "latency_ms": c.latency_ms} for c in rows]
 
     @app.get("/api/utterances", dependencies=[Depends(auth)])
-    def utterances(session_id: int | None = None, limit: int = 200):
+    def utterances(session_id: int | None = None, limit: int = Query(200, ge=1, le=500)):
         sid = session_id or orch().session_id
         with ctx.sm() as s:
             rows = s.scalars(select(Utterance).where(Utterance.session_id == sid)
@@ -458,14 +550,22 @@ def create_app(ctx: Ctx) -> FastAPI:
         st = ctx.settings
         vault = getattr(ctx.orders, "vault", None)
         rows = vault.shops(include_disconnected=False) if vault is not None else []
+        from sqlalchemy import case, func
+
         with ctx.sm() as s:
             last = s.scalars(select(PushEvent).order_by(PushEvent.id.desc()).limit(1)).first()
+            plat = func.coalesce(Order.platform, "shopee")
+            counts = {(p, sid or ""): {"orders": n, "to_ship": int(t or 0)} for p, sid, n, t in s.execute(
+                select(plat, Order.shop_id, func.count(),
+                       func.sum(case((Order.status.in_(TO_SHIP), 1), else_=0)))
+                .group_by(plat, Order.shop_id))}
         return {
             "shopee": {"configured": ctx.shopee is not None, "sandbox": "test-stable" in st.shopee_base_url,
                        "redirect_url": st.shopee_redirect_url, "push_url": st.shopee_push_url},
             "tiktok": {"configured": ctx.tiktok is not None, "redirect_url": st.tiktok_redirect_url,
                        "webhook_url": st.tiktok_webhook_url},
-            "shops": [shop_out(r) for r in rows],
+            "shops": [{**shop_out(r), **counts.get((r.platform, r.shop_id), {"orders": 0, "to_ship": 0})}
+                      for r in rows],
             "orders": ctx.orders.status() if ctx.orders is not None else None,
             "last_event": {"platform": last.platform or "shopee", "at": last.received_at.isoformat()} if last else None,
         }
@@ -518,9 +618,20 @@ def create_app(ctx: Ctx) -> FastAPI:
             spawn(ctx.orders.run_once("shopee"))
         return back("shopee", True, ", ".join(names))
 
+    async def small_body(request: Request, limit: int = 1_000_000) -> bytes:
+        """Notifikasi platform kecil; tolak badan besar sebelum dibaca seluruhnya ke memori."""
+        if int(request.headers.get("content-length") or 0) > limit:
+            raise HTTPException(413, "Terlalu besar")
+        buf = bytearray()
+        async for chunk in request.stream():
+            buf += chunk
+            if len(buf) > limit:
+                raise HTTPException(413, "Terlalu besar")
+        return bytes(buf)
+
     @app.post("/shopee/push")
     async def shopee_push(request: Request):
-        body = await request.body()
+        body = await small_body(request)
         if ctx.shopee is None or not ctx.shopee.verify_push(ctx.settings.shopee_push_url, body,
                                                             request.headers.get("authorization")):
             raise HTTPException(401, "Tanda tangan push tidak cocok")
@@ -565,7 +676,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.post("/tiktok/webhook")
     async def tiktok_webhook(request: Request):
-        body = await request.body()
+        body = await small_body(request)
         if ctx.tiktok is None or not ctx.tiktok.verify_webhook(body, request.headers.get("authorization")):
             raise HTTPException(401, "Tanda tangan webhook tidak cocok")
         try:
@@ -583,40 +694,185 @@ def create_app(ctx: Ctx) -> FastAPI:
             spawn(ctx.orders.handle_tiktok_webhook(eid, shop_id, data))
         return Response(status_code=200)
 
-    @app.get("/api/orders", dependencies=[Depends(auth)])
-    def orders(status: str | None = None, q: str | None = None, platform: str | None = None,
-               shop: str | None = None, limit: int = 200):
+    def order_query(status=None, q=None, platform=None, shop=None, days=None, date_from=None, date_to=None):
+        """Filter yang sama untuk daftar pesanan, rekap per barang, dan unduhan CSV."""
+        stmt = select(Order)
+        if status:
+            stmt = stmt.where(Order.status.in_(status.split(",")))
+        if platform == "shopee":
+            stmt = stmt.where((Order.platform == "shopee") | Order.platform.is_(None))
+        elif platform:
+            stmt = stmt.where(Order.platform == platform)
+        if shop:
+            stmt = stmt.where(Order.shop_id == shop)
+        if q and q.strip():
+            esc = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{esc}%"
+            stmt = stmt.where(Order.order_sn.ilike(like, escape="\\") | Order.tracking_number.ilike(like, escape="\\")
+                              | Order.buyer_username.ilike(like, escape="\\"))
+        tz = timezone(timedelta(hours=7))  # tanggal dihitung dalam WIB
+
+        def utc(dt: datetime) -> datetime:
+            # SQLite menyimpan waktu UTC tanpa zona; Postgres menerima keduanya.
+            return dt.astimezone(timezone.utc).replace(tzinfo=None) if ctx.sm.kw["bind"].dialect.name == "sqlite" else dt
+
+        def day(v: str) -> datetime:
+            try:
+                return datetime.fromisoformat(v[:10]).replace(tzinfo=tz)
+            except ValueError:
+                raise HTTPException(400, "Tanggal harus berformat TTTT-BB-HH")
+
+        if days:
+            if not 1 <= int(days) <= 3660:
+                raise HTTPException(400, "Periode tidak valid")
+            start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=int(days) - 1)
+            stmt = stmt.where(Order.create_time >= utc(start))
+        if date_from:
+            stmt = stmt.where(Order.create_time >= utc(day(date_from)))
+        if date_to:
+            try:
+                end = day(date_to) + timedelta(days=1)
+            except OverflowError:
+                raise HTTPException(400, "Tanggal di luar jangkauan")
+            stmt = stmt.where(Order.create_time < utc(end))
+        return stmt
+
+    def shop_names(s) -> dict:
         from ..db import MarketShop
 
+        return {(m.platform, m.shop_id): m.name for m in s.scalars(select(MarketShop))}
+
+    def order_out(o: Order, names: dict) -> dict:
+        plat = o.platform or "shopee"
+        return {"order_sn": o.order_id or o.order_sn, "platform": plat, "shop_id": o.shop_id,
+                "shop_name": names.get((plat, o.shop_id or ""), "") or "",
+                "status": o.status, "raw_status": o.raw_status,
+                "create_time": as_utc(o.create_time).isoformat(),
+                "update_time": as_utc(o.update_time).isoformat() if o.update_time else None,
+                "ship_by_date": as_utc(o.ship_by_date).isoformat() if o.ship_by_date else None,
+                "total_amount": o.total_amount, "currency": o.currency, "cod": o.cod,
+                "buyer": o.buyer_username, "carrier": o.shipping_carrier,
+                "tracking_number": o.tracking_number, "items": o.items or []}
+
+    @app.get("/api/orders", dependencies=[Depends(auth)])
+    def orders(status: str | None = None, q: str | None = None, platform: str | None = None,
+               shop: str | None = None, days: int | None = None, date_from: str | None = None,
+               date_to: str | None = None, limit: int = Query(200, ge=1, le=500)):
         with ctx.sm() as s:
-            names = {(m.platform, m.shop_id): m.name for m in s.scalars(select(MarketShop))}
-            stmt = select(Order)
-            if status:
-                stmt = stmt.where(Order.status.in_(status.split(",")))
-            if platform == "shopee":
-                stmt = stmt.where((Order.platform == "shopee") | Order.platform.is_(None))
-            elif platform:
-                stmt = stmt.where(Order.platform == platform)
-            if shop:
-                stmt = stmt.where(Order.shop_id == shop)
-            if q:
-                like = f"%{q.strip()}%"
-                stmt = stmt.where(Order.order_sn.ilike(like) | Order.tracking_number.ilike(like)
-                                  | Order.buyer_username.ilike(like))
+            names = shop_names(s)
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
             rows = s.scalars(stmt.order_by(Order.create_time.desc()).limit(min(limit, 500)))
-            out = []
-            for o in rows:
-                plat = o.platform or "shopee"
-                out.append({"order_sn": o.order_id or o.order_sn, "platform": plat, "shop_id": o.shop_id,
-                            "shop_name": names.get((plat, o.shop_id or ""), "") or "",
-                            "status": o.status, "raw_status": o.raw_status,
-                            "create_time": o.create_time.isoformat(),
-                            "update_time": o.update_time.isoformat() if o.update_time else None,
-                            "ship_by_date": o.ship_by_date.isoformat() if o.ship_by_date else None,
-                            "total_amount": o.total_amount, "currency": o.currency, "cod": o.cod,
-                            "buyer": o.buyer_username, "carrier": o.shipping_carrier,
-                            "tracking_number": o.tracking_number, "items": o.items or []})
-            return out
+            return [order_out(o, names) for o in rows]
+
+    @app.get("/api/orders.csv", dependencies=[Depends(auth)])
+    def orders_csv(status: str | None = None, q: str | None = None, platform: str | None = None,
+                   shop: str | None = None, days: int | None = None, date_from: str | None = None,
+                   date_to: str | None = None):
+        import csv
+        import io
+
+        def safe(v):
+            # Cegah sel dibaca sebagai rumus di Excel atau Sheets (nama pembeli dan produk berasal dari luar).
+            if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+                return "'" + v
+            return v
+
+        tz = timezone(timedelta(hours=7))
+        buf = io.StringIO()
+        buf.write("\ufeff")  # BOM supaya Excel membaca UTF-8
+        w = csv.writer(buf)
+        w.writerow(["no_pesanan", "platform", "toko", "tanggal", "status", "pembeli", "kode_barang", "produk",
+                    "varian", "pcs", "harga", "total_pesanan", "kurir", "resi"])
+        with ctx.sm() as s:
+            names = shop_names(s)
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
+            for o in s.scalars(stmt.order_by(Order.create_time.desc()).limit(10000)):
+                d = order_out(o, names)
+                for it in d["items"] or [{}]:
+                    wib = as_utc(o.create_time).astimezone(tz).strftime("%Y-%m-%d %H:%M")
+                    w.writerow([safe(x) for x in (
+                        d["order_sn"], d["platform"], d["shop_name"] or d["shop_id"], wib,
+                        d["status"], d["buyer"] or "", it.get("sku", ""), it.get("name", ""),
+                        it.get("variant", ""), it.get("qty", ""), it.get("price", ""), d["total_amount"],
+                        d["carrier"] or "", d["tracking_number"] or "")])
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": 'attachment; filename="pesanan.csv"'})
+
+    @app.get("/api/orders/rekap", dependencies=[Depends(auth)])
+    def orders_rekap(status: str | None = None, q: str | None = None, platform: str | None = None,
+                     shop: str | None = None, days: int | None = None, date_from: str | None = None,
+                     date_to: str | None = None):
+        """Rekap per kode barang: pesanan, pembeli, pcs, nominal, dan karton. Pesanan batal tidak dihitung
+        kecuali filter status memintanya."""
+        from ..db import SkuPack
+
+        skip = set() if status else {"CANCELLED", "IN_CANCEL", "TO_RETURN", "UNPAID"}
+        groups: dict[str, dict] = {}
+        with ctx.sm() as s:
+            names = shop_names(s)
+            packs = {p.sku: p.pcs_per_carton for p in s.scalars(select(SkuPack))}
+            stmt = order_query(status, q, platform, shop, days, date_from, date_to)
+            n_orders = 0
+            for o in s.scalars(stmt.order_by(Order.create_time.desc()).limit(20000)):
+                if o.status in skip:
+                    continue
+                n_orders += 1
+                d = order_out(o, names)
+                items = d["items"] or []
+                fallback = (o.total_amount or 0) / max(1, sum(int(i.get("qty") or 0) for i in items))
+                for it in items:
+                    sku = (it.get("sku") or "").strip() or f"tanpa-kode:{it.get('name', '')}"
+                    g = groups.setdefault(sku, {"sku": sku, "name": it.get("name", ""), "variants": set(),
+                                                "orders": [], "buyers": {}, "pcs": 0, "nominal": 0.0})
+                    qty = int(it.get("qty") or 0)
+                    price = it.get("price")
+                    amount = float(price) * qty if price not in (None, "") else fallback * qty
+                    if it.get("variant"):
+                        g["variants"].add(it["variant"])
+                    g["pcs"] += qty
+                    g["nominal"] += amount
+                    buyer = d["buyer"] or "(tanpa nama)"
+                    b = g["buyers"].setdefault(buyer, {"name": buyer, "pcs": 0, "nominal": 0.0, "sns": set()})
+                    b["pcs"] += qty
+                    b["nominal"] += amount
+                    b["sns"].add(d["order_sn"])
+                    g["orders"].append({"order_sn": d["order_sn"], "buyer": d["buyer"], "platform": d["platform"],
+                                        "shop_name": d["shop_name"], "create_time": d["create_time"],
+                                        "status": d["status"], "pcs": qty, "nominal": amount})
+        rows = []
+        for g in groups.values():
+            per = packs.get(g["sku"])
+            rows.append({"sku": g["sku"], "name": g["name"], "variants": sorted(g["variants"]),
+                         "order_count": len({o["order_sn"] for o in g["orders"]}), "pcs": g["pcs"],
+                         "nominal": round(g["nominal"], 2), "pcs_per_carton": per,
+                         "cartons": (g["pcs"] // per) if per else None, "loose_pcs": (g["pcs"] % per) if per else None,
+                         "buyers": sorted(({"name": b["name"], "pcs": b["pcs"], "nominal": round(b["nominal"], 2),
+                                           "orders": len(b["sns"])} for b in g["buyers"].values()),
+                                          key=lambda b: -b["nominal"]),
+                         "orders": g["orders"][:200]})
+        rows.sort(key=lambda r: -r["nominal"])
+        return {"rows": rows, "totals": {
+            "orders": n_orders, "skus": len(rows), "pcs": sum(r["pcs"] for r in rows),
+            "nominal": round(sum(r["nominal"] for r in rows), 2),
+            "cartons": sum(r["cartons"] or 0 for r in rows),
+            "skus_without_carton": sum(1 for r in rows if not r["pcs_per_carton"])}}
+
+    @app.put("/api/sku-packs/{sku:path}")
+    def set_pack(sku: str, body: PackIn, me: AdminUser = Depends(auth)):
+        from ..db import SkuPack
+
+        sku = sku.strip()
+        if not 1 <= len(sku) <= 120:
+            raise HTTPException(400, "Kode barang harus 1 sampai 120 karakter")
+        if not 1 <= body.pcs_per_carton <= 100000:
+            raise HTTPException(400, "Isi per karton harus 1 sampai 100.000")
+        with ctx.sm() as s:
+            row = s.get(SkuPack, sku) or SkuPack(sku=sku, pcs_per_carton=body.pcs_per_carton)
+            row.pcs_per_carton, row.updated_by, row.updated_at = body.pcs_per_carton, me.username, utcnow()
+            s.add(row)
+            s.commit()
+        audit(me, "isi per karton", f"{sku}: {body.pcs_per_carton} pcs")
+        return {"ok": True}
 
     @app.post("/api/orders/sync", dependencies=[Depends(auth)])
     async def orders_sync():
@@ -628,10 +884,11 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        if user_from(websocket.cookies.get(COOKIE)) is None:
-            await websocket.close(code=4401)
-            return
         await websocket.accept()
+        if user_from(websocket.cookies.get(COOKIE)) is None:
+            await websocket.close(code=4401)  # browser melihat 4401 dan kembali ke halaman login
+            return
+        token = websocket.cookies.get(COOKIE)
         q = ctx.bus.subscribe()
         try:
             while True:
@@ -639,6 +896,10 @@ def create_app(ctx: Ctx) -> FastAPI:
                     ev = await asyncio.wait_for(q.get(), timeout=20)
                 except asyncio.TimeoutError:
                     ev = {"type": "ping"}
+                # Akun dinonaktifkan, password diganti, atau keluar: hentikan aliran data.
+                if await run_in_threadpool(user_from, token) is None:
+                    await websocket.close(code=4401)
+                    break
                 await websocket.send_json(ev)
         except (WebSocketDisconnect, RuntimeError):
             pass

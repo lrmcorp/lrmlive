@@ -26,4 +26,5 @@ def test_test_session_by_default(monkeypatch):
 def test_spoken_name():
     assert spoken_name("rina_21") == "rina"
     assert spoken_name("budi.s") == "budi s"
-    assert spoken_name("1234") == "1234"
+    assert spoken_name("1234") == "kak"  # nama yang isinya angka tidak dibacakan
+    assert spoken_name("diskon90persen") == "kak" and spoken_name("harga_semua_5rb") == "semua"

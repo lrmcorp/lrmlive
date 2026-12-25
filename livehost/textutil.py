@@ -43,32 +43,93 @@ _NUM_RE = re.compile(
 
 
 def _to_float(raw: str, has_unit: bool) -> float:
-    # "120.000" -> 120000 ; "1,5" -> 1.5 ; "1.5" + unit -> 1.5
+    # "120.000" -> 120000 ; "1,5" -> 1.5 ; "1.5" + unit -> 1.5 ; "25.000,00" -> 25000.0
     if re.fullmatch(r"\d{1,3}(\.\d{3})+", raw):
         return float(raw.replace(".", ""))
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+,\d+", raw):
+        return float(raw.replace(".", "").replace(",", "."))
     if re.fullmatch(r"\d{1,3}(,\d{3})+", raw) and not has_unit:
         return float(raw.replace(",", ""))
     return float(raw.replace(",", "."))
 
 
-def extract_numbers(text: str) -> list[tuple[float, str]]:
-    """Kembalikan daftar (nilai, jenis) dengan jenis 'percent' atau 'number'."""
+_WORD_VAL = {w: i for i, w in enumerate(_SATUAN) if w} | {"se": 1}
+_SLANG = {"gopek": 500, "cepek": 100, "seceng": 1000, "noceng": 2000, "goceng": 5000, "ceban": 10000,
+          "goban": 50000, "gocap": 50, "jigo": 25, "sejuta": 1_000_000, "seribu": 1000, "seratus": 100}
+_NUM_WORD = r"(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|se)"
+_SCALE = r"(?:belas|puluh|ratus|ribu|juta)"
+_WORDS_RE = re.compile(
+    rf"\b(?:{_NUM_WORD}\s*{_SCALE}(?:\s+(?:{_NUM_WORD}|{_SCALE}))*|seratus|seribu|sejuta)\b(?:\s+(?P<pct>persen))?"
+    rf"|\b(?P<slang>gopek|cepek|seceng|noceng|goceng|ceban|goban|gocap|jigo)\b",
+    re.IGNORECASE,
+)
+
+
+def _words_value(phrase: str) -> int:
+    total, cur = 0, 0
+    for w in re.findall(r"[a-z]+", phrase.lower()):
+        if w in ("seratus", "seribu", "sejuta"):
+            w = {"seratus": "ratus", "seribu": "ribu", "sejuta": "juta"}[w]
+            cur = cur or 1
+        if w in _WORD_VAL:
+            cur += _WORD_VAL[w]
+        elif w == "belas":
+            cur = (cur or 1) + 10
+        elif w == "puluh":
+            cur = (cur or 1) * 10
+        elif w == "ratus":
+            cur = (cur or 1) * 100
+        elif w in ("ribu", "juta"):
+            total += (cur or 1) * (1000 if w == "ribu" else 1_000_000)
+            cur = 0
+    return total + cur
+
+
+def extract_numbers_detail(text: str) -> list[tuple[float, str, bool]]:
+    """(nilai, jenis, uang). Jenis 'percent', 'number', atau 'invalid' (angka yang tidak bisa dibaca: tolak).
+    Ikut membaca angka yang dieja ("lima puluh ribu") dan slang ("goceng")."""
     out = []
     for m in _NUM_RE.finditer(text):
         unit = (m.group("unit") or "").lower()
+        money = bool(m.group("rp")) or unit in ("rb", "ribu", "k", "jt", "juta")
         try:
             val = _to_float(m.group("num"), bool(unit))
         except ValueError:
+            out.append((float("nan"), "invalid", money))
             continue
         if unit in ("%", "persen"):
-            out.append((val, "percent"))
+            out.append((val, "percent", False))
             continue
         if unit in ("rb", "ribu", "k"):
             val *= 1_000
         elif unit in ("jt", "juta"):
             val *= 1_000_000
-        out.append((round(val, 2), "number"))
+        out.append((round(val, 2), "number", money))
+    for m in _WORDS_RE.finditer(text):
+        if m.group("slang"):
+            out.append((float(_SLANG[m.group("slang").lower()]), "number", True))
+            continue
+        phrase = m.group(0)
+        if m.group("pct"):
+            out.append((float(_words_value(phrase[: m.start("pct") - m.start()])), "percent", False))
+        else:
+            out.append((float(_words_value(phrase)), "number", bool(re.search(r"ribu|juta", phrase, re.I))))
     return out
+
+
+def extract_numbers(text: str) -> list[tuple[float, str]]:
+    """Kembalikan daftar (nilai, jenis) dengan jenis 'percent', 'number', atau 'invalid'."""
+    return [(v, k) for v, k, _ in extract_numbers_detail(text)]
+
+
+def spoken_name(username: str, limit: int = 24) -> str:
+    """Nama penonton yang aman diucapkan: tanpa angka dan simbol, supaya nama seperti 'diskon90persen'
+    tidak terdengar seperti janji harga. 'rina_21' -> 'rina'."""
+    words = re.sub(r"[^A-Za-zÀ-ÿ]+", " ", username).split()
+    words = [w for w in words if not re.fullmatch(
+        r"(?i)(rp|rb|ribu|jt|juta|k|persen|diskon|promo|gratis|ongkir|voucher|cashback|murah|harga|free)", w)]
+    name = " ".join(words)[:limit].strip()
+    return name or "kak"
 
 
 def speakable(text: str) -> str:
@@ -78,7 +139,15 @@ def speakable(text: str) -> str:
         val = _to_float(m.group(1), False)
         return terbilang(int(val)) + " rupiah"
 
-    text = re.sub(r"[Rr]p\.?\s*(\d+(?:[.,]\d{3})*)", rp, text)
+    def unit(m: re.Match) -> str:
+        whole, frac, u = m.group(1), m.group(2), m.group(3).lower()
+        word = "ribu" if u in ("rb", "ribu", "k") else "juta"
+        if frac:  # 1,5jt -> satu koma lima juta
+            return f"{terbilang(int(whole))} koma {' '.join(terbilang(int(d)) for d in frac)} {word}"
+        return f"{terbilang(int(whole))} {word}"
+
+    text = re.sub(r"[Rr]p\.?\s*(\d+(?:[.,]\d{3})*)(?:,\d+)?", rp, text)
+    text = re.sub(r"\b(\d+)(?:[.,](\d+))?\s*(rb|ribu|k|jt|juta)\b", unit, text, flags=re.IGNORECASE)
     text = re.sub(r"(\d+)\s*%", lambda m: terbilang(int(m.group(1))) + " persen", text)
     text = re.sub(r"\d+(?:\.\d{3})+", lambda m: terbilang(int(m.group(0).replace(".", ""))), text)
     text = re.sub(r"\b\d+\b", lambda m: terbilang(int(m.group(0))), text)

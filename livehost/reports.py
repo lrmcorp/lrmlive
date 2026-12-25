@@ -52,7 +52,11 @@ def session_report(sm, session_id: int) -> dict:
         start = as_utc(sess.started_at)
         end = as_utc(sess.ended_at) or datetime.now(timezone.utc)
         comments = list(s.scalars(select(Comment).where(Comment.session_id == session_id)))
-        orders = list(s.scalars(select(Order).where(Order.create_time >= start, Order.create_time <= end)))
+        # Hanya pesanan toko live sesi ini: toko Shopee lain dan TikTok tidak ikut dihitung.
+        orders = list(s.scalars(select(Order).where(
+            Order.create_time >= start, Order.create_time <= end,
+            (Order.platform == "shopee") | Order.platform.is_(None),
+            (Order.shop_id == str(sess.shop_id)) | Order.shop_id.is_(None))))
         metrics = list(s.scalars(select(SessionMetric).where(SessionMetric.session_id == session_id)))
         n_utt = len(list(s.scalars(select(Utterance.id).where(Utterance.session_id == session_id))))
 

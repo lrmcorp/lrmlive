@@ -16,6 +16,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sqlalchemy import delete, update
+
 from ..db import Policy, Product, Promo, Variant, utcnow
 from ..textutil import rupiah
 
@@ -96,7 +98,11 @@ async def sync_from_shopee(sm, client) -> int:
                 p.description = it.get("description", "") or ""
                 p.updated_at = now
                 p.source = "shopee"
+                p.active = True
                 s.merge(p)
+                seen_models = [m["model_id"] for m in models.get("model", [])] or [it["item_id"]]
+                # Varian yang sudah dihapus di Shopee tidak boleh tetap dibacakan.
+                s.execute(delete(Variant).where(Variant.item_id == it["item_id"], Variant.model_id.not_in(seen_models)))
                 if models.get("model"):
                     var_names = _variant_names(models)
                     for m in models["model"]:
@@ -114,9 +120,18 @@ async def sync_from_shopee(sm, client) -> int:
                 s.commit()
             count += 1
 
+    # Produk yang tidak lagi aktif di Shopee (diturunkan atau dihapus) berhenti dirotasi dan dijelaskan.
+    with sm() as s:
+        s.execute(update(Product).where(Product.source == "shopee", Product.item_id.not_in(item_ids or [-1]))
+                  .values(active=False))
+        s.commit()
+
     try:
         vresp = await client.get_voucher_list()
         with sm() as s:
+            # Voucher yang dihentikan lebih awal oleh penjual tidak boleh terus diumumkan.
+            live_ids = [f"voucher-{v['voucher_id']}" for v in vresp.get("voucher_list", [])]
+            s.execute(delete(Promo).where(Promo.id.like("voucher-%"), Promo.id.not_in(live_ids or ["-"])))
             for v in vresp.get("voucher_list", []):
                 if v.get("reward_type") == 1 or v.get("discount_amount"):
                     detail = f"potongan {rupiah(v.get('discount_amount', 0))}"

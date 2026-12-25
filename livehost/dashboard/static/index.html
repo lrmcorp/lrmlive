@@ -223,6 +223,59 @@
   .text { margin-top: .25rem; color: var(--slate-800); }
   .note { margin-top: .25rem; font-size: .75rem; color: var(--slate-500); font-weight: 500; }
   .note.error { color: var(--ro-700); }
+  /* Audit pesanan: papan toko per platform, tab, rekap per barang. */
+  .seg { display: inline-flex; background: var(--slate-100); border-radius: var(--r-xl); padding: .25rem; gap: .25rem; flex-wrap: wrap; }
+  .segbtn { min-height: 36px; padding: 0 .875rem; border: 0; border-radius: var(--r-lg); background: transparent;
+            font: 600 .8125rem var(--font); color: var(--slate-600); }
+  .segbtn[aria-pressed="true"] { background: #fff; color: var(--slate-900); box-shadow: var(--sh-xs); }
+  .board { display: grid; gap: 1rem; grid-template-columns: minmax(min(13rem, 100%), 15rem) repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items: start; }
+  .pcol { background: #fff; border: 1px solid rgb(226 232 240 / .8); border-radius: var(--r-xl); padding: .75rem; display: grid; gap: .625rem; min-width: 0; }
+  .pcol-h { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap; padding: 0 .25rem; }
+  .tiles { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); }
+  .tile { display: flex; align-items: center; justify-content: space-between; gap: .75rem; text-align: left; min-height: 3.5rem;
+          padding: .625rem .75rem; border: 1px solid var(--slate-200); border-radius: var(--r-lg); background: #fff;
+          font: inherit; color: var(--slate-900); text-decoration: none; min-width: 0; }
+  .tile:hover { background: var(--slate-50); }
+  .tile[aria-pressed="true"] { border-color: var(--em-700); box-shadow: 0 0 0 1px var(--em-700); background: var(--em-50); }
+  .tile.warn { border-color: var(--am-200); background: var(--am-50); }
+  .tile.add { border-style: dashed; color: var(--slate-600); }
+  .tile.all { background: var(--slate-900); color: #fff; border-color: var(--slate-900); min-height: 4.5rem; }
+  .tile.all .note { color: var(--slate-300); }
+  .tile.all[aria-pressed="true"] { box-shadow: 0 0 0 3px rgb(16 185 129 / .45); }
+  .t-main { display: grid; min-width: 0; }
+  .t-main b { overflow-wrap: anywhere; font-size: .875rem; }
+  .t-main .note { margin-top: 0; }
+  .t-num { display: inline-flex; align-items: center; gap: .375rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .badge { min-width: 1.5rem; height: 1.5rem; padding: 0 .375rem; border-radius: var(--r-md); background: var(--ro-600); color: #fff;
+           font-size: .75rem; display: inline-grid; place-items: center; }
+  .linkbtn { border: 0; background: none; padding: .25rem 0; font: 600 .8125rem var(--font); color: var(--em-700); text-align: left; min-height: 32px; }
+  .linkbtn.strong { color: var(--slate-900); font-weight: 700; font-size: .875rem; }
+  .linkbtn[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+  .tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
+  .tabs [role="tab"] { min-height: 44px; padding: 0 1rem; border: 0; border-bottom: 2px solid transparent; background: none;
+                       font: 700 .875rem var(--font); color: var(--slate-500); }
+  .tabs [role="tab"][aria-selected="true"] { color: var(--slate-900); border-bottom-color: var(--em-700); }
+  .note.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .sortbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; min-height: 32px; }
+  th[aria-sort] .sortbtn { color: var(--slate-900); }
+  th[aria-sort="descending"] .sortbtn::after { content: " ↓"; }
+  th[aria-sort="ascending"] .sortbtn::after { content: " ↑"; }
+  .packin { width: 6rem; min-height: 36px; padding: .25rem .5rem; text-align: right; }
+  .rekap tr.detail td { background: var(--slate-50); text-align: left; }
+  .buyers { display: grid; gap: .25rem; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
+  .buyers li { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; font-size: .8125rem; }
+  #manageShops summary .hint { font-weight: 500; }
+  #shopsState { padding: 1rem 1.25rem; }
+  .shopsel.mshop { display: none; }
+  #panelOrders .orders { min-width: 60rem; }
+  #panelOrders .orders td:nth-child(3) { white-space: nowrap; }
+  #panelOrders .orders th, #panelOrders .orders td { padding-inline: .5rem; }
+  #panelOrders .orders th:first-child, #panelOrders .orders td:first-child { padding-left: 1rem; }
+  #panelOrders .orders th:last-child, #panelOrders .orders td:last-child { padding-right: 1rem; }
+  #panelOrders .orders td:nth-child(4), #panelOrders .orders td:nth-child(8) { min-width: 7.5rem; }
+  #panelOrders .orders td:nth-child(5) { min-width: 14rem; }
+  #panelOrders .orders td:nth-child(9) { min-width: 9rem; }
+
   td.sn .note { font-family: var(--font); }
   .addshop { display: grid; gap: .625rem; padding: 1rem 1.25rem 1.25rem; border-top: 1px solid var(--slate-100); }
   .shopsel { display: flex; align-items: center; gap: .375rem .625rem; flex-wrap: wrap; min-width: 0; }
@@ -336,6 +389,13 @@
     .pagehead .row, .pagehead .row .btn { width: 100%; }
     .pagehead .row .btn { flex: 1; }
     .addshop .row .btn { flex: 1 1 100%; }
+    .board { display: none; }
+    .shopsel.mshop:not([hidden]) { display: flex; }
+    .mshop select { flex: 1 1 12rem; }
+    #panelOrders .orders { min-width: 0; }
+    #panelOrders .orders td { min-width: 0 !important; white-space: normal !important; }
+    .seg { width: 100%; } .segbtn { flex: 1; }
+    .packin { width: 100%; text-align: left; }
     /* Angka jadi baris ringkas (label kiri, angka kanan) supaya antrean admin naik ke layar pertama. */
     .strip { gap: .5rem; }
     .stat { padding: .5rem .875rem; display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
@@ -455,7 +515,7 @@
     </div>
     <nav class="nav" aria-label="Halaman dashboard">
       <a href="#live" data-view="live"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-live"/></svg><span class="lbl">Pantau live</span><span class="count zero" data-count="queue">0</span></a>
-      <a href="#pesanan" data-view="pesanan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-bag"/></svg><span class="lbl">Toko dan pesanan</span><span class="count zero" data-count="ship">0</span></a>
+      <a href="#pesanan" data-view="pesanan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-bag"/></svg><span class="lbl">Audit pesanan</span><span class="count zero" data-count="ship">0</span></a>
       <a href="#laporan" data-view="laporan"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-chart"/></svg><span class="lbl">Laporan</span></a>
       <a href="#akun" data-view="akun"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl" data-akun-label>Akun</span></a>
     </nav>
@@ -554,48 +614,49 @@
         <section class="view" id="v-pesanan" data-view="pesanan" aria-labelledby="hShop" hidden>
           <div class="pagehead">
             <div>
-              <h1 id="hShop">Toko dan pesanan</h1>
+              <h1 id="hShop">Audit pesanan</h1>
               <p class="sub" id="shopState">Memuat toko...</p>
             </div>
             <div class="row">
+              <div class="seg" role="group" aria-label="Periode pesanan">
+                <button type="button" class="segbtn" data-days="" aria-pressed="true">Semua</button>
+                <button type="button" class="segbtn" data-days="1" aria-pressed="false">Hari ini</button>
+                <button type="button" class="segbtn" data-days="7" aria-pressed="false">7 hari</button>
+                <button type="button" class="segbtn" data-days="30" aria-pressed="false">30 hari</button>
+              </div>
               <button type="button" class="btn primary" id="syncBtn" disabled><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-refresh"/></svg><span>Sinkron semua</span></button>
             </div>
           </div>
-          <dl class="summary" id="shopFacts" hidden></dl>
-          <section class="card" aria-labelledby="sTitle">
-            <div class="card-h"><h2 id="sTitle">Toko terhubung</h2><span class="hint" id="sCount"></span></div>
-            <ul id="shops"></ul>
-            <p class="empty" id="shopsState">Memuat toko...</p>
-            <div class="addshop" id="addShop" hidden>
-              <div class="row">
-                <a class="btn" id="connectShopee" href="/shopee/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko Shopee</a>
-                <a class="btn" id="connectTiktok" href="/tiktok/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko TikTok</a>
-              </div>
-              <p class="hint">Login dengan akun toko lalu izinkan; toko langsung muncul di sini. Satu login TikTok membawa semua tokonya. Toko Shopee berikutnya: pilih ganti akun di halaman login Shopee, atau login dengan akun utama untuk semua toko sekaligus.</p>
-            </div>
-          </section>
-          <details class="card setup" id="shopSetup" hidden>
-            <summary>Alamat untuk pengaturan app Shopee dan TikTok</summary>
-            <div class="setup-in">
-              <p class="hint">Isi persis seperti ini di Shopee Open Platform Console dan TikTok Shop Partner Center.</p>
-              <dl class="kv" id="setupUrls"></dl>
-            </div>
-          </details>
+
+          <section class="board" id="board" aria-label="Pilih toko"></section>
+          <div class="shopsel mshop" id="mshopWrap" hidden>
+            <label for="mshop">Toko</label>
+            <select id="mshop"></select>
+          </div>
+          <p class="empty card" id="shopsState" hidden></p>
+
           <section class="card" aria-labelledby="oTitle">
-            <div class="card-h"><h2 id="oTitle">Daftar pesanan</h2><span class="hint" id="oCount"></span></div>
-            <form class="filters" id="orderFilter">
-              <div class="field shopsel" id="orderShopWrap" hidden>
-                <label for="orderShop">Toko</label>
-                <select id="orderShop"><option value="">Semua toko</option></select>
+            <div class="card-h">
+              <div class="tabs" role="tablist" aria-label="Tampilan pesanan">
+                <button type="button" role="tab" id="tabOrders" aria-selected="true" aria-controls="panelOrders">Pesanan</button>
+                <button type="button" role="tab" id="tabRekap" aria-selected="false" aria-controls="panelRekap" tabindex="-1">Rekap per barang</button>
               </div>
+              <h2 id="oTitle" class="sr-only">Pesanan</h2>
+              <div class="row">
+                <span class="hint" id="oCount"></span>
+                <a class="btn" id="csvOrders" href="/api/orders.csv"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-download"/></svg>Unduh CSV</a>
+              </div>
+            </div>
+            <form class="filters" id="orderFilter">
+              <p class="hint" id="shopPick">Semua toko</p>
               <div class="chips" role="group" aria-label="Saring status">
                 <button type="button" class="chipbtn" data-status="" aria-pressed="true">Semua</button>
-                <button type="button" class="chipbtn" data-status="READY_TO_SHIP" aria-pressed="false">Perlu dikirim</button>
+                <button type="button" class="chipbtn" data-status="READY_TO_SHIP,PROCESSED,RETRY_SHIP" aria-pressed="false">Perlu dikirim</button>
                 <button type="button" class="chipbtn" data-status="PROCESSED,RETRY_SHIP" aria-pressed="false">Siap ke kurir</button>
                 <button type="button" class="chipbtn" data-status="SHIPPED,TO_CONFIRM_RECEIVE" aria-pressed="false">Dikirim</button>
                 <button type="button" class="chipbtn" data-status="COMPLETED" aria-pressed="false">Selesai</button>
                 <button type="button" class="chipbtn" data-status="IN_CANCEL,CANCELLED,TO_RETURN" aria-pressed="false">Batal dan retur</button>
-                <button type="button" class="chipbtn" data-status="UNPAID" aria-pressed="false">Belum dibayar</button>
+                <button type="button" class="chipbtn" data-status="UNPAID,ON_HOLD" aria-pressed="false">Belum dibayar atau ditahan</button>
               </div>
               <div class="search">
                 <label class="sr-only" for="orderQ">Cari pesanan</label>
@@ -603,14 +664,62 @@
                 <button type="submit" class="btn">Cari</button>
               </div>
             </form>
-            <div class="table-wrap" tabindex="0" role="region" aria-label="Tabel pesanan">
-              <table class="orders stacked">
-                <thead><tr><th scope="col">No. pesanan</th><th scope="col">Dibuat</th><th scope="col">Status</th><th scope="col">Produk</th><th scope="col" class="num">Total</th><th scope="col">Kurir dan resi</th></tr></thead>
-                <tbody id="orders"></tbody>
-              </table>
+            <div id="panelOrders" role="tabpanel" aria-labelledby="tabOrders">
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Tabel pesanan">
+                <table class="orders stacked">
+                  <thead><tr><th scope="col">No. pesanan</th><th scope="col">Pembeli</th><th scope="col">Tanggal</th><th scope="col">Toko</th><th scope="col">Produk dan kode barang</th><th scope="col" class="num">Pcs</th><th scope="col" class="num">Total</th><th scope="col">Kurir dan resi</th><th scope="col">Status kirim</th></tr></thead>
+                  <tbody id="orders"></tbody>
+                </table>
+              </div>
+              <p class="empty" id="oState">Memuat pesanan...</p>
             </div>
-            <p class="empty" id="oState">Memuat pesanan...</p>
+            <div id="panelRekap" role="tabpanel" aria-labelledby="tabRekap" hidden>
+              <dl class="summary pad" id="rekapTotals"></dl>
+              <p class="hint pad" id="rekapNote"></p>
+              <div class="shopsel pad">
+                <label for="rekapSort">Urutkan</label>
+                <select id="rekapSort">
+                  <option value="nominal:-1">Nominal terbesar</option>
+                  <option value="pcs:-1">Pcs terbanyak</option>
+                  <option value="cartons:-1">Karton terbanyak</option>
+                  <option value="order_count:-1">Pesanan terbanyak</option>
+                  <option value="sku:1">Kode barang A sampai Z</option>
+                </select>
+              </div>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="Rekap per kode barang">
+                <table class="orders stacked rekap">
+                  <thead><tr>
+                    <th scope="col"><button type="button" class="sortbtn" data-sort="sku">Kode barang</button></th>
+                    <th scope="col">Produk</th>
+                    <th scope="col" class="num"><button type="button" class="sortbtn" data-sort="order_count">Pesanan</button></th>
+                    <th scope="col">Pembeli</th>
+                    <th scope="col" class="num"><button type="button" class="sortbtn" data-sort="pcs">Pcs</button></th>
+                    <th scope="col" class="num">Isi per karton</th>
+                    <th scope="col" class="num"><button type="button" class="sortbtn" data-sort="cartons">Karton</button></th>
+                    <th scope="col" class="num"><button type="button" class="sortbtn" data-sort="nominal" aria-sort="descending">Nominal</button></th>
+                  </tr></thead>
+                  <tbody id="rekap"></tbody>
+                </table>
+              </div>
+              <p class="empty" id="rState2">Memuat rekap...</p>
+            </div>
           </section>
+
+          <details class="card setup" id="manageShops">
+            <summary>Kelola toko <span class="hint" id="sCount"></span></summary>
+            <ul id="shops"></ul>
+            <div class="addshop" id="addShop" hidden>
+              <div class="row">
+                <a class="btn" id="connectShopee" href="/shopee/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko Shopee</a>
+                <a class="btn" id="connectTiktok" href="/tiktok/connect" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Hubungkan toko TikTok</a>
+              </div>
+              <p class="hint">Login dengan akun toko lalu izinkan; toko langsung muncul. Satu login TikTok membawa semua tokonya. Toko Shopee berikutnya: pilih ganti akun di halaman login Shopee, atau login dengan akun utama untuk semua toko sekaligus.</p>
+            </div>
+            <div class="setup-in" id="shopSetup" hidden>
+              <p class="hint">Alamat untuk Shopee Open Platform Console dan TikTok Shop Partner Center, isi persis seperti ini:</p>
+              <dl class="kv" id="setupUrls"></dl>
+            </div>
+          </details>
         </section>
 
         <section class="view" id="v-laporan" data-view="laporan" aria-labelledby="hRep" hidden>
@@ -817,7 +926,7 @@ function confirmAction(title, body, okLabel) {
 }
 
 // Halaman dipilih lewat hash (#live, #pesanan, #laporan, #akun), jadi tombol Kembali dan tautan langsung tetap jalan.
-const VIEWS = {live: "Pantau live", pesanan: "Toko dan pesanan", laporan: "Laporan", akun: "Akun"};
+const VIEWS = {live: "Pantau live", pesanan: "Audit pesanan", laporan: "Laporan", akun: "Akun"};
 const ALIAS = {toko: "pesanan", antrian: "live", komentar: "live", ucapan: "live"};
 function currentView() {
   const h = location.hash.slice(1);
@@ -844,6 +953,8 @@ function showLogin() {
   if (ui.ws) { ui.ws.onclose = null; ui.ws.close(); ui.ws = null; }
   clearInterval(ui.poll);
   clearInterval(ui.shopPoll);
+  clearInterval(ui.tick);
+  clearTimeout(ui.reconnect);
   ui.me = null;
   ($("user").value ? $("pw") : $("user")).focus();
 }
@@ -868,6 +979,7 @@ function setState(st) {
   if (st.is_test !== undefined) $("testBanner").hidden = !st.is_test;
   $("idleBanner").hidden = ui.state !== "idle";
   if (st.session_id) {
+    if (ui.sessionId && st.session_id !== ui.sessionId) { $("report").replaceChildren(); delete $("rState").dataset.loaded; }
     ui.sessionId = st.session_id;
     $("csvLink").href = `/api/report/${st.session_id}/csv`; $("csvLink").hidden = false;
     if ($("rState").dataset.loaded !== "1") $("rState").textContent = "Pilih Muat laporan untuk melihat angka per jam sesi ini.";
@@ -954,7 +1066,16 @@ function prepend(list, node, max = 200) {
 
 async function loadList(list, path, render) {
   if (ui.state === "idle") { $(list).replaceChildren(); refreshEmpty(list); return; }
-  try { $(list).replaceChildren(...(await api(path)).map(render)); refreshEmpty(list); }
+  try {
+    const rows = await api(path);
+    // Simpan jawaban yang sedang diketik admin supaya tidak hilang saat daftar dimuat ulang.
+    const drafts = new Map([...$(list).querySelectorAll("li[id] textarea, li[id] input[name=text]")]
+      .filter((t) => t.value).map((t) => [t.closest("li").id, t.value]));
+    const focused = document.activeElement?.closest?.(`#${list} li[id]`)?.id;
+    $(list).replaceChildren(...rows.map(render)); refreshEmpty(list);
+    for (const [id, v] of drafts) { const t = $(id)?.querySelector("textarea, input[name=text]"); if (t) t.value = v; }
+    if (focused) $(focused)?.querySelector("textarea, input[name=text]")?.focus();
+  }
   catch (e) { if (e.status !== 401) refreshEmpty(list, `Gagal memuat: ${e.message} Muat ulang halaman untuk mencoba lagi.`); }
 }
 const loadQueue = () => loadList("queue", "/api/comments?status=escalated,skipped&limit=100", queueItem);
@@ -1019,7 +1140,7 @@ const fmtPct = (n) => n == null ? "-" : (n * 100).toLocaleString("id-ID", {maxim
 const fmtMs = (n) => n == null ? "-" : (n / 1000).toLocaleString("id-ID", {maximumFractionDigits: 1}) + " dtk";
 const fmtNum = (n) => n == null ? "-" : Number(n).toLocaleString("id-ID");
 const REPORT_COLS = [
-  ["hour", "Jam", (v) => v ? v.slice(11, 16) : "-"], ["gmv", "GMV", fmtRp], ["orders", "Pesanan", fmtNum],
+  ["hour", "Jam", (v) => v ? new Date(v).toLocaleTimeString("id-ID", {hour: "2-digit", minute: "2-digit", timeZone: TZ}) : "-"], ["gmv", "GMV", fmtRp], ["orders", "Pesanan", fmtNum],
   ["viewers", "Penonton", fmtNum], ["conversion", "Konversi", fmtPct], ["comments", "Komentar", fmtNum],
   ["questions", "Pertanyaan", fmtNum], ["answered", "Dijawab AI", fmtNum], ["escalated", "Ke admin", fmtNum],
   ["missed", "Terlewat", fmtNum], ["ready_p90_ms", "Jawaban siap p90", fmtMs],
@@ -1053,47 +1174,184 @@ $("reportBtn").onclick = () => busy($("reportBtn"), "Memuat...", async () => {
 const ORDER_STATUS = {UNPAID: ["belum dibayar", ""], READY_TO_SHIP: ["perlu dikirim", "warn"],
   PROCESSED: ["siap diserahkan ke kurir", "info"], RETRY_SHIP: ["kirim ulang", "warn"], SHIPPED: ["dikirim", "info"],
   TO_CONFIRM_RECEIVE: ["sampai, menunggu konfirmasi", "info"], COMPLETED: ["selesai", "ok"],
-  IN_CANCEL: ["proses batal", "bad"], CANCELLED: ["batal", "bad"], TO_RETURN: ["retur", "bad"]};
+  IN_CANCEL: ["proses batal", "bad"], CANCELLED: ["batal", "bad"], TO_RETURN: ["retur", "bad"],
+  ON_HOLD: ["ditahan, masa batal pembeli", ""]};
 const dateTime = (iso) => iso ? new Date(iso).toLocaleString("id-ID", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: TZ}) : "-";
-
 const PLATFORM = {shopee: "Shopee", tiktok: "TikTok"};
 const TT_RAW = {ON_HOLD: "ditahan TikTok, belum bisa dikirim", AWAITING_COLLECTION: "menunggu dijemput kurir",
   PARTIALLY_SHIPPING: "sebagian dikirim"};
+const WAITING = new Set(["READY_TO_SHIP", "PROCESSED", "RETRY_SHIP"]);
+const HANDED = new Set(["SHIPPED", "TO_CONFIRM_RECEIVE", "COMPLETED"]);
+ui.order = {days: "", status: "", shop: "", tab: "orders", sort: "nominal", dir: -1};
+
+function orderParams() {
+  const p = new URLSearchParams();
+  if (ui.order.days) p.set("days", ui.order.days);
+  if (ui.order.status) p.set("status", ui.order.status);
+  if (ui.order.shop) { const [pf, id] = ui.order.shop.split(":"); p.set("platform", pf); if (id) p.set("shop", id); }
+  if ($("orderQ").value.trim()) p.set("q", $("orderQ").value.trim());
+  return p;
+}
+function shipState(o) {
+  if (HANDED.has(o.status)) return ["sudah diserahkan ke kurir", "ok"];
+  if (!WAITING.has(o.status)) return null;
+  if (o.ship_by_date && new Date(o.ship_by_date) < new Date()) return ["lewat batas kirim", "bad"];
+  return ["belum diserahkan ke kurir", "warn"];
+}
 function orderRow(o) {
-  const items = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.variant ? " (" + i.variant + ")" : ""}`).join(", ");
-  const where = PLATFORM[o.platform] + (o.shop_name ? " · " + o.shop_name : "");
+  const items = o.items || [];
+  const pcs = items.reduce((n, i) => n + (Number(i.qty) || 0), 0);
+  const ship = shipState(o);
   return el("tr", {},
-    el("td", {class: "sn", "data-label": "No. pesanan"}, el("div", {}, el("p", {textContent: o.order_sn}),
-      el("p", {class: "note", textContent: where}))),
-    el("td", {"data-label": "Dibuat"}, el("div", {}, el("time", {dateTime: o.create_time, textContent: dateTime(o.create_time)}),
-      o.status === "READY_TO_SHIP" && o.ship_by_date ? el("p", {class: "note", textContent: "Kirim sebelum " + dateTime(o.ship_by_date)}) : null)),
-    el("td", {"data-label": "Status"}, el("div", {}, chip(ORDER_STATUS[o.status] || [o.status || "-", ""]),
-      o.platform === "tiktok" && TT_RAW[o.raw_status] ? el("p", {class: "note", textContent: TT_RAW[o.raw_status]}) : null,
+    el("td", {class: "sn", "data-label": "No. pesanan", textContent: o.order_sn}),
+    el("td", {"data-label": "Pembeli", textContent: o.buyer || "-"}),
+    el("td", {"data-label": "Tanggal"}, el("time", {dateTime: o.create_time, textContent: dateTime(o.create_time)})),
+    el("td", {"data-label": "Toko"}, el("div", {}, el("p", {textContent: o.shop_name || o.shop_id || "-"}),
+      el("p", {class: "note", textContent: PLATFORM[o.platform]}))),
+    el("td", {class: "items", "data-label": "Produk"}, el("div", {}, ...(items.length ? items.map((i) =>
+      el("p", {}, `${i.name || "-"}${i.variant ? " (" + i.variant + ")" : ""}`, el("span", {class: "note code", textContent: " " + (i.sku || "tanpa kode") + " · " + fmtNum(Number(i.qty) || 0) + " pcs"})))
+      : [el("p", {textContent: "-"})]))),
+    el("td", {class: "num", "data-label": "Pcs", textContent: fmtNum(pcs)}),
+    el("td", {class: "num", "data-label": "Total"}, el("div", {}, el("p", {textContent: fmtRp(o.total_amount)}),
       o.cod ? el("p", {class: "note", textContent: "COD"}) : null)),
-    el("td", {class: "items", "data-label": "Produk", textContent: items || "-"}),
-    el("td", {class: "num", "data-label": "Total", textContent: fmtRp(o.total_amount)}),
     el("td", {"data-label": "Kurir dan resi"}, el("div", {}, el("p", {textContent: o.carrier || "-"}),
-      el("p", {class: "note copy", textContent: o.tracking_number ? "Resi " + o.tracking_number : "Resi belum ada"}))));
+      el("p", {class: "note copy", textContent: o.tracking_number ? "Resi " + o.tracking_number : "Resi belum ada"}))),
+    el("td", {"data-label": "Status kirim"}, el("div", {}, chip(ORDER_STATUS[o.status] || [o.status || "-", ""]),
+      ship ? el("p", {class: "note" + (ship[1] === "bad" ? " error" : ""), textContent: ship[0]
+        + (ship[1] !== "ok" && o.ship_by_date ? ", batas " + dateTime(o.ship_by_date) : "")}) : null,
+      o.platform === "tiktok" && TT_RAW[o.raw_status] ? el("p", {class: "note", textContent: TT_RAW[o.raw_status]}) : null)));
 }
 
 async function loadOrders() {
   const st = $("oState");
-  const params = new URLSearchParams({limit: "200"});
-  if (ui.orderStatus) params.set("status", ui.orderStatus);
-  const sel = $("orderShop").value;
-  if (sel) { const [pf, id] = sel.split(":"); params.set("platform", pf); params.set("shop", id); }
-  if ($("orderQ").value.trim()) params.set("q", $("orderQ").value.trim());
+  const params = orderParams();
+  $("csvOrders").href = "/api/orders.csv?" + params;
+  if (ui.order.tab === "rekap") return loadRekap();
+  params.set("limit", "500");
+  const seq = ui.order.seq = (ui.order.seq || 0) + 1;
   try {
     const rows = await api("/api/orders?" + params);
+    if (seq !== ui.order.seq) return;  // filter sudah berganti, jawaban ini basi
     $("orders").replaceChildren(...rows.map(orderRow));
     st.className = "empty"; st.hidden = rows.length > 0;
-    $("oCount").textContent = rows.length ? `${fmtNum(rows.length)} pesanan${rows.length >= 200 ? " terbaru" : ""}` : "";
-    st.textContent = params.has("status") || params.has("q") || params.has("shop") ? "Tidak ada pesanan yang cocok dengan filter ini."
+    $("oCount").textContent = rows.length ? `${fmtNum(rows.length)} pesanan${rows.length >= 500 ? " terbaru" : ""}` : "";
+    st.textContent = params.has("status") || params.has("q") || params.has("platform") || params.has("days")
+      ? "Tidak ada pesanan yang cocok dengan filter ini."
       : "Belum ada pesanan. Pesanan muncul setelah toko terhubung dan sinkron pertama selesai.";
   } catch (e) {
-    if (e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat pesanan: " + e.message; }
+    if (seq === ui.order.seq && e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat pesanan: " + e.message; }
   }
 }
+
+function cartonText(r) {
+  if (!r.pcs_per_carton) return "-";
+  return `${fmtNum(r.cartons)}${r.loose_pcs ? " + " + fmtNum(r.loose_pcs) + " pcs" : ""}`;
+}
+function rekapRow(r) {
+  const buyers = r.buyers.map((b) => `${b.name} (${fmtNum(b.pcs)})`);
+  const shown = buyers.slice(0, 3).join(", ") + (buyers.length > 3 ? `, +${buyers.length - 3} lagi` : "");
+  const input = el("input", {type: "number", min: "1", max: "100000", inputMode: "numeric", value: r.pcs_per_carton || "",
+    placeholder: "isi", class: "packin", "aria-label": `Isi per karton ${r.sku}`, "data-sku": r.sku});
+  const tr = el("tr", {},
+    el("td", {class: "sn", "data-label": "Kode barang", textContent: r.sku}),
+    el("td", {class: "items", "data-label": "Produk"}, el("div", {}, el("p", {textContent: r.name || "-"}),
+      r.variants.length ? el("p", {class: "note", textContent: r.variants.join(", ")}) : null)),
+    el("td", {class: "num", "data-label": "Pesanan", textContent: fmtNum(r.order_count)}),
+    el("td", {class: "items", "data-label": "Pembeli"}, el("div", {}, el("p", {textContent: shown || "-"}),
+      el("button", {type: "button", class: "linkbtn", "data-detail": r.sku, "aria-expanded": "false",
+        textContent: `Rincian ${fmtNum(r.buyers.length)} pembeli`}))),
+    el("td", {class: "num", "data-label": "Pcs", textContent: fmtNum(r.pcs)}),
+    el("td", {class: "num", "data-label": "Isi per karton"}, input),
+    el("td", {class: "num", "data-label": "Karton", textContent: cartonText(r)}),
+    el("td", {class: "num", "data-label": "Nominal"}, el("b", {textContent: fmtRp(r.nominal)})));
+  const detail = el("tr", {class: "detail", hidden: true, "data-for": r.sku}, el("td", {colSpan: 8},
+    el("ul", {class: "buyers"}, ...r.buyers.map((b) => el("li", {},
+      el("b", {textContent: b.name}), el("span", {textContent: `${fmtNum(b.orders)} pesanan · ${fmtNum(b.pcs)} pcs · ${fmtRp(b.nominal)}`}))))));
+  return [tr, detail];
+}
+function sortRekap(rows) {
+  const k = ui.order.sort, d = ui.order.dir;
+  return [...rows].sort((a, b) => {
+    const x = a[k] ?? -1, y = b[k] ?? -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * d;
+  });
+}
+async function loadRekap() {
+  const st = $("rState2");
+  const seq = ui.order.seq = (ui.order.seq || 0) + 1;
+  try {
+    const r = await api("/api/orders/rekap?" + orderParams());
+    if (seq !== ui.order.seq) return;
+    ui.rekap = r;
+    renderRekap();
+    const t = r.totals;
+    $("rekapTotals").replaceChildren(...[["Pesanan", fmtNum(t.orders)], ["Kode barang", fmtNum(t.skus)], ["Total pcs", fmtNum(t.pcs)],
+      ["Total karton", fmtNum(t.cartons)], ["Total nominal", fmtRp(t.nominal)]]
+      .map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v}))));
+    $("rekapNote").textContent = (ui.order.status ? "" : "Pesanan batal, retur, dan belum dibayar tidak dihitung. ")
+      + (t.skus_without_carton ? `${fmtNum(t.skus_without_carton)} kode barang belum punya isi per karton; isi di kolom Isi per karton supaya kartonnya terhitung.` : "");
+    $("oCount").textContent = t.skus ? `${fmtNum(t.skus)} kode barang` : "";
+    st.className = "empty"; st.hidden = r.rows.length > 0;
+    st.textContent = "Belum ada pesanan untuk direkap dengan filter ini.";
+  } catch (e) {
+    if (seq === ui.order.seq && e.status !== 401) { st.className = "empty error"; st.hidden = false; st.textContent = "Gagal memuat rekap: " + e.message; }
+  }
+}
+function renderRekap() {
+  $("rekap").replaceChildren(...sortRekap(ui.rekap?.rows || []).flatMap(rekapRow));
+  document.querySelectorAll(".sortbtn").forEach((b) => {
+    const th = b.closest("th");
+    if (b.dataset.sort === ui.order.sort) th.setAttribute("aria-sort", ui.order.dir < 0 ? "descending" : "ascending");
+    else th.removeAttribute("aria-sort");
+    b.removeAttribute("aria-sort");
+  });
+  const v = `${ui.order.sort}:${ui.order.dir}`;
+  $("rekapSort").value = [...$("rekapSort").options].some((o) => o.value === v) ? v : "";
+}
+$("rekapSort").addEventListener("change", () => {
+  if (!$("rekapSort").value) return;
+  const [k, d] = $("rekapSort").value.split(":");
+  ui.order.sort = k; ui.order.dir = Number(d);
+  renderRekap();
+});
+document.querySelector(".rekap thead").addEventListener("click", (e) => {
+  const b = e.target.closest(".sortbtn"); if (!b) return;
+  if (ui.order.sort === b.dataset.sort) ui.order.dir *= -1;
+  else { ui.order.sort = b.dataset.sort; ui.order.dir = b.dataset.sort === "sku" ? 1 : -1; }
+  renderRekap();
+});
+$("rekap").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-detail]"); if (!b) return;
+  const row = [...$("rekap").querySelectorAll("tr.detail")].find((r) => r.dataset.for === b.dataset.detail);
+  row.hidden = !row.hidden; b.setAttribute("aria-expanded", String(!row.hidden));
+});
+$("rekap").addEventListener("change", async (e) => {
+  const inp = e.target.closest(".packin"); if (!inp) return;
+  if (inp.value.trim() === "") return;
+  const n = Number(inp.value);
+  if (!Number.isInteger(n) || n < 1 || n > 100000) { notify("Isi per karton harus angka bulat 1 sampai 100.000."); return; }
+  try { await api("/api/sku-packs/" + encodeURIComponent(inp.dataset.sku), {method: "PUT", body: JSON.stringify({pcs_per_carton: n})});
+    announce(`Isi per karton ${inp.dataset.sku} disimpan: ${n} pcs.`);
+    const next = document.activeElement?.classList.contains("packin") ? document.activeElement.dataset.sku : null;
+    await loadRekap();
+    if (next != null) [...$("rekap").querySelectorAll(".packin")].find((x) => x.dataset.sku === next)?.focus(); }
+  catch (e2) { if (e2.status !== 401) notify("Gagal menyimpan isi per karton: " + e2.message); }
+});
+function setTab(tab) {
+  ui.order.tab = tab;
+  for (const [id, name, panel] of [["tabOrders", "orders", "panelOrders"], ["tabRekap", "rekap", "panelRekap"]]) {
+    const on = name === tab;
+    $(id).setAttribute("aria-selected", String(on)); $(id).tabIndex = on ? 0 : -1; $(panel).hidden = !on;
+  }
+  loadOrders();
+}
+$("tabOrders").onclick = () => setTab("orders");
+$("tabRekap").onclick = () => setTab("rekap");
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const next = ui.order.tab === "orders" ? "rekap" : "orders";
+  setTab(next); $(next === "orders" ? "tabOrders" : "tabRekap").focus();
+});
 
 const SHOP_STATUS = {terhubung: ["terhubung", "ok"], perlu_login: ["perlu login ulang", "warn"], diputus: ["diputus", "bad"]};
 function shopItem(sh) {
@@ -1114,6 +1372,57 @@ function shopItem(sh) {
       isOwner && !ok ? el("a", {class: "btn primary", href: `/${sh.platform}/connect`, textContent: "Hubungkan ulang", "aria-label": `Hubungkan ulang ${label}`}) : null,
       isOwner ? el("button", {type: "button", class: "btn", "data-drop": sh.id, "data-name": label, textContent: "Putuskan", "aria-label": `Putuskan ${label}`}) : null));
 }
+function tile(key, title, sub, count, toShip, warn) {
+  return el("button", {type: "button", class: "tile" + (warn ? " warn" : ""), "data-shop": key,
+    "aria-pressed": String(ui.order.shop === key)},
+    el("span", {class: "t-main"}, el("b", {textContent: title}), el("span", {class: "note", textContent: sub})),
+    el("span", {class: "t-num"}, el("span", {textContent: fmtNum(count)}),
+      toShip ? el("span", {class: "badge", title: "perlu dikirim", textContent: fmtNum(toShip)}) : null),
+    el("span", {class: "sr-only", textContent: toShip ? `, ${toShip} perlu dikirim` : ""}));
+}
+function renderBoard(s) {
+  const isOwner = ui.me?.role === "pemilik";
+  const all = s.shops.reduce((n, x) => n + (x.orders || 0), 0);
+  const allShip = s.shops.reduce((n, x) => n + (x.to_ship || 0), 0);
+  const cols = [];
+  for (const pf of ["tiktok", "shopee"]) {
+    const conf = s[pf].configured, list = s.shops.filter((x) => x.platform === pf);
+    if (!conf && !list.length) continue;
+    const n = list.reduce((a, x) => a + (x.orders || 0), 0);
+    cols.push(el("div", {class: "pcol"},
+      el("div", {class: "pcol-h"}, el("button", {type: "button", class: "linkbtn strong", "data-shop": pf + ":",
+        "aria-pressed": String(ui.order.shop === pf + ":"), textContent: `${PLATFORM[pf]} (${list.length} toko)`}),
+        el("span", {class: "hint", textContent: `${fmtNum(n)} pesanan`})),
+      el("div", {class: "tiles"}, ...list.map((x) => tile(`${pf}:${x.shop_id}`, x.name || `Toko ${x.shop_id}`,
+        [x.is_live ? "toko live" : "", x.status !== "terhubung" ? (SHOP_STATUS[x.status] || [x.status])[0] : ""].filter(Boolean).join(" · ") || `ID ${x.shop_id}`,
+        x.orders || 0, x.to_ship || 0, x.status !== "terhubung")),
+        conf && isOwner ? el("a", {class: "tile add", href: `/${pf}/connect`}, el("span", {class: "t-main"},
+          el("b", {textContent: `+ Hubungkan toko ${PLATFORM[pf]}`}), el("span", {class: "note", textContent: "login, izinkan, selesai"}))) : null)));
+  }
+  const allTile = tile("", "Semua toko", `${s.shops.length} toko`, all, allShip, false);
+  allTile.classList.add("all");
+  $("board").replaceChildren(...(s.shops.length || cols.length ? [allTile, ...cols] : []));
+  $("board").hidden = !cols.length;
+  // Ponsel: papan diganti satu pilihan toko supaya daftar pesanan tetap dekat dengan layar pertama.
+  const opt = (v, t) => el("option", {value: v, textContent: t});
+  $("mshop").replaceChildren(opt("", `Semua toko (${fmtNum(all)} pesanan, ${fmtNum(allShip)} perlu dikirim)`),
+    ...["tiktok", "shopee"].flatMap((pf) => s.shops.filter((x) => x.platform === pf).map((x) =>
+      opt(`${pf}:${x.shop_id}`, `${PLATFORM[pf]} · ${x.name || x.shop_id} (${fmtNum(x.orders || 0)}${x.to_ship ? ", " + fmtNum(x.to_ship) + " perlu dikirim" : ""})`))));
+  $("mshop").value = ui.order.shop;
+  $("mshopWrap").hidden = s.shops.length < 2;
+}
+function pickShop(key) {
+  ui.order.shop = key;
+  document.querySelectorAll("#board [data-shop]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.shop === key)));
+  if ([...$("mshop").options].some((o) => o.value === key)) $("mshop").value = key;
+  const sh = ui.shops?.find((x) => `${x.platform}:${x.shop_id}` === key);
+  $("shopPick").textContent = !key ? "Semua toko" : sh ? `Toko: ${sh.name || sh.shop_id} (${PLATFORM[sh.platform]})` : `Semua toko ${PLATFORM[key.split(":")[0]]}`;
+  loadOrders();
+}
+$("mshop").addEventListener("change", () => pickShop($("mshop").value));
+$("board").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-shop]"); if (b) pickShop(b.dataset.shop);
+});
 
 async function loadShop() {
   let s;
@@ -1121,45 +1430,40 @@ async function loadShop() {
   catch (e) { if (e.status !== 401) { $("shopState").className = "sub error"; $("shopState").textContent = "Gagal memuat toko: " + e.message; } return; }
   ui.shops = s.shops;
   const o = s.orders || {};
-  const toShip = (o.counts?.READY_TO_SHIP || 0);
+  // Pulihkan fokus setelah papan digambar ulang oleh polling.
+  const fa = document.activeElement;
+  const keep = fa && (fa.dataset?.shop !== undefined ? `[data-shop="${CSS.escape(fa.dataset.shop)}"]`
+    : fa.id === "mshop" ? "#mshop" : null);
+  const toShip = s.shops.reduce((n, x) => n + (x.to_ship || 0), 0);
   setCount("ship", toShip);
   const isOwner = ui.me?.role === "pemilik";
   const anyConfigured = s.shopee.configured || s.tiktok.configured;
+  renderBoard(s);
   $("connectShopee").hidden = !s.shopee.configured || !isOwner;
   $("connectTiktok").hidden = !s.tiktok.configured || !isOwner;
   const live = s.shops.filter((x) => x.status === "terhubung");
-  $("connectShopee").classList.toggle("primary", !s.shops.length);
-  $("connectTiktok").classList.toggle("primary", !s.shops.length);
   $("syncBtn").disabled = !live.length;
-  $("syncBtn").classList.toggle("primary", !!s.shops.length);
   $("shops").replaceChildren(...s.shops.map(shopItem));
-  $("sCount").textContent = s.shops.length ? `${fmtNum(s.shops.length)} toko` : "";
+  $("sCount").textContent = s.shops.length ? `· ${fmtNum(s.shops.length)} toko` : "";
   $("addShop").hidden = !isOwner || !anyConfigured;
   const ss = $("shopsState");
-  ss.className = "empty"; ss.hidden = s.shops.length > 0;
+  ss.hidden = s.shops.length > 0;
   ss.textContent = !anyConfigured ? "Shopee dan TikTok belum dikonfigurasi di server. Isi kunci app di server (lihat deploy/DEPLOY.md), lalu muat ulang halaman ini."
-    : isOwner ? "Belum ada toko. Pilih Hubungkan toko Shopee atau Hubungkan toko TikTok, login dengan akun toko, lalu izinkan."
+    : isOwner ? "Belum ada toko. Pilih + Hubungkan toko di atas, login dengan akun toko, lalu izinkan."
     : "Belum ada toko terhubung. Pemilik yang bisa menghubungkan toko.";
   const urls = [];
   if (s.shopee.configured) urls.push(["Shopee: Redirect URL", s.shopee.redirect_url], ["Shopee: Push callback URL", s.shopee.push_url]);
   if (s.tiktok.configured) urls.push(["TikTok: Redirect URL", s.tiktok.redirect_url], ["TikTok: Webhook URL", s.tiktok.webhook_url]);
   $("setupUrls").replaceChildren(...urls.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {class: "copy", textContent: v}))));
   $("shopSetup").hidden = !isOwner || !urls.length;
-  const sel = $("orderShop"), keep = sel.value;
-  sel.replaceChildren(el("option", {value: "", textContent: "Semua toko"}),
-    ...s.shops.map((x) => el("option", {value: `${x.platform}:${x.shop_id}`, textContent: `${x.name || x.shop_id} (${PLATFORM[x.platform]})`})));
-  sel.value = [...sel.options].some((op) => op.value === keep) ? keep : "";
-  $("orderShopWrap").hidden = s.shops.length < 2;
   const st = $("shopState");
   const bad = s.shops.filter((x) => x.status !== "terhubung" || x.last_error);
+  if (bad.length && !ui.shopsAutoOpened) { $("manageShops").open = true; ui.shopsAutoOpened = true; }
+  if (keep && document.activeElement !== fa) document.querySelector(keep)?.focus();
   st.className = bad.length ? "sub error" : "sub";
   st.textContent = !s.shops.length ? "Pesanan dari semua toko Shopee dan TikTok tampil di sini setelah toko terhubung."
-    : bad.length ? `${bad.length} toko perlu dicek. Lihat keterangan di daftar toko.`
-    : `Pesanan semua toko disinkron otomatis tiap ${Math.round((o.interval_sec || 300) / 60)} menit${o.last_run ? ", terakhir pukul " + clock(o.last_run) + " WIB" : ""}.`;
-  const facts = s.shops.length ? [["Toko terhubung", fmtNum(live.length)], ["Perlu dikirim", fmtNum(toShip)],
-    ["Notifikasi terakhir", s.last_event ? `${PLATFORM[s.last_event.platform]}, ${dateTime(s.last_event.at)}` : "belum ada"]] : [];
-  $("shopFacts").replaceChildren(...facts.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: String(v)}))));
-  $("shopFacts").hidden = !facts.length;
+    : bad.length ? `${bad.length} toko perlu dicek. Lihat Kelola toko di bawah.`
+    : `${fmtNum(toShip)} pesanan perlu dikirim. Sinkron otomatis tiap ${Math.round((o.interval_sec || 300) / 60)} menit${o.last_run ? ", terakhir pukul " + clock(o.last_run) + " WIB" : ""}.`;
 }
 
 $("shops").addEventListener("click", async (e) => {
@@ -1181,14 +1485,20 @@ $("shops").addEventListener("click", async (e) => {
   catch (e2) { if (e2.status !== 401) notify("Gagal memutus toko: " + e2.message); }
   await loadShop();
 });
-$("orderShop").addEventListener("change", () => loadOrders());
+document.querySelector("#v-pesanan .seg").addEventListener("click", (e) => {
+  const b = e.target.closest(".segbtn"); if (!b) return;
+  document.querySelectorAll(".segbtn").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  ui.order.days = b.dataset.days;
+  loadOrders();
+});
 $("orderFilter").addEventListener("submit", (e) => { e.preventDefault(); loadOrders(); });
 $("orderFilter").addEventListener("click", (e) => {
   const b = e.target.closest(".chipbtn"); if (!b) return;
   document.querySelectorAll(".chipbtn").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
-  ui.orderStatus = b.dataset.status;
+  ui.order.status = b.dataset.status;
   loadOrders();
 });
+$("orderQ").addEventListener("search", () => { if (!$("orderQ").value) loadOrders(); });
 $("syncBtn").onclick = () => busy($("syncBtn"), "Menyinkron...", async () => {
   try {
     const r = await api("/api/orders/sync", {method: "POST"});
@@ -1203,8 +1513,10 @@ function shopFromUrl() {
   const r = p.get("toko");
   if (!r) return;
   const pf = PLATFORM[p.get("platform")] || "marketplace";
-  if (r === "terhubung") notify(`Toko ${pf} terhubung: ${p.get("pesan") || ""}. Pesanan sedang disinkron.`, "info");
-  else notify(`Gagal menghubungkan toko ${pf}: ` + (p.get("pesan") || "alasan tidak diketahui"));
+  // Pesan dari alamat bisa dibuat siapa saja: batasi panjangnya dan tampilkan hanya sebagai keterangan kegagalan.
+  const msg = (p.get("pesan") || "").slice(0, 160);
+  if (r === "terhubung") { notify(`Toko ${pf} terhubung. Pesanan sedang disinkron.`, "info"); loadShop(); }
+  else notify(`Gagal menghubungkan toko ${pf}: ` + (msg || "alasan tidak diketahui"));
   history.replaceState(null, "", location.pathname + location.hash);
 }
 async function startShop() {
@@ -1221,12 +1533,16 @@ function connect() {
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     switch (ev.type) {
-      case "comment": prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
+      case "comment": if (!$("c" + ev.id)) prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
       case "comment_update": {
         const s = document.querySelector(`#c${ev.id} [data-status]`);
         if (s) { const [label, tone] = STATUS[ev.status] || [ev.status, ""]; s.className = "status " + tone; s.textContent = label; }
         if (ev.status === "skipped") loadQueue();
-        if (["ignored", "answered", "manual"].includes(ev.status)) { $("e" + ev.id)?.remove(); refreshEmpty("queue"); }
+        if (["ignored", "answered", "manual"].includes(ev.status) && $("e" + ev.id)) {
+          const item = $("e" + ev.id), typed = item.querySelector("textarea, input[name=text]")?.value;
+          item.remove(); refreshEmpty("queue");
+          if (typed) announce(`Pertanyaan ${item.dataset.name} sudah ditangani, jawaban yang sedang diketik tidak dikirim.`);
+        }
         break;
       }
       case "escalation":
@@ -1243,7 +1559,8 @@ function connect() {
   ws.onclose = (e) => {
     if (e.code === 4401) { showLogin(); return; }
     $("conn").textContent = "Terputus dari server, menyambung ulang...";
-    setTimeout(connect, 2000);
+    clearTimeout(ui.reconnect);
+    ui.reconnect = setTimeout(connect, 2000);
   };
 }
 
@@ -1257,7 +1574,7 @@ async function start(me) {
   showApp();
   setMe(me);
   showView(false);
-  tick(); setInterval(tick, 30000);
+  tick(); clearInterval(ui.tick); ui.tick = setInterval(tick, 30000);
   $("conn").textContent = "Menyambung...";
   try { setState(await api("/api/state")); } catch (e) { if (e.status !== 401) notify(e.message); return; }
   if (ui.state === "idle") await loadLists();

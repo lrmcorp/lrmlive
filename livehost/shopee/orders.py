@@ -134,12 +134,19 @@ class OrderSyncJob:
             upsert_orders(self.sm, det.get("order_list", []), self.client.shop_id)
 
     async def fill_tracking(self, limit: int = 50) -> None:
+        # Hanya pesanan Shopee milik toko ini: resi toko lain atau TikTok tidak bisa diminta lewat klien ini.
         with self.sm() as s:
-            rows = list(s.scalars(select(Order).where(Order.status.in_(NEEDS_TRACKING),
-                                                      (Order.tracking_number.is_(None)) | (Order.tracking_number == ""))
-                                  .order_by(Order.update_time.desc()).limit(limit)))
+            rows = list(s.scalars(select(Order).where(
+                Order.status.in_(NEEDS_TRACKING),
+                (Order.tracking_number.is_(None)) | (Order.tracking_number == ""),
+                (Order.platform == "shopee") | Order.platform.is_(None),
+                Order.shop_id == str(self.client.shop_id))
+                .order_by(Order.update_time.desc()).limit(limit)))
         for row in rows:
-            await self.fetch_tracking(row.order_sn, row.package_number)
+            try:
+                await self.fetch_tracking(row.order_sn, row.package_number)
+            except Exception as e:  # satu resi gagal tidak boleh menggagalkan sinkron seluruh toko
+                log.warning("resi %s belum bisa diambil: %s", row.order_sn, e)
 
     async def fetch_tracking(self, order_sn: str, package_number: str | None = None) -> str | None:
         resp = await self.client.get_tracking_number(order_sn, package_number)

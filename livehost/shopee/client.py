@@ -12,6 +12,7 @@ di open.shopee.com sebelum go-live** (lihat docs/tahap-2-shopee-api.md).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -84,6 +85,9 @@ class TokenStore:
         tmp.replace(self.path)
 
 
+_REFRESH_LOCKS: dict[int, asyncio.Lock] = {}
+
+
 class DbTokenStore:
     """Token satu toko Shopee di database (ShopVault). shop_id 0 = toko live: SHOPEE_SHOP_ID kalau diisi di
     pengaturan, selain itu toko Shopee pertama yang terhubung."""
@@ -92,14 +96,13 @@ class DbTokenStore:
         self.vault, self.shop_id = vault, int(shop_id or 0)
 
     def _sid(self) -> int:
-        if self.shop_id:
-            return self.shop_id
-        from ..market.vault import CONNECTED
-
-        for row in self.vault.shops("shopee"):
-            if row.status == CONNECTED:
-                return int(row.shop_id)
-        return 0
+        # Toko live dikunci begitu dipilih: kalau tokonya perlu login ulang, live gagal dengan jelas
+        # alih-alih diam-diam pindah ke toko lain (aturan 4: satu avatar satu toko).
+        if not self.shop_id:
+            rows = sorted(self.vault.shops("shopee"), key=lambda r: r.id)
+            if rows:
+                self.shop_id = int(rows[0].shop_id)
+        return self.shop_id
 
     def load(self) -> ShopTokens | None:
         sid = self._sid()
@@ -109,10 +112,17 @@ class DbTokenStore:
         return ShopTokens(t["access_token"], t["refresh_token"], float(t.get("expire_at") or 0), sid)
 
     def save(self, tokens: ShopTokens) -> None:
+        from ..market.vault import DISCONNECTED
+
         sid = int(tokens.shop_id or self._sid())
-        self.vault.save_shop("shopee", sid, {"access_token": tokens.access_token,
-                                             "refresh_token": tokens.refresh_token, "expire_at": tokens.expire_at},
-                             expire_at=tokens.expire_at)
+        data = {"access_token": tokens.access_token, "refresh_token": tokens.refresh_token,
+                "expire_at": tokens.expire_at}
+        row = self.vault.get("shopee", sid)
+        if row is None:
+            self.vault.save_shop("shopee", sid, data, expire_at=tokens.expire_at)
+        elif row.status != DISCONNECTED:
+            # Refresh hanya mengganti token; toko yang baru saja diputus tidak boleh tersambung lagi.
+            self.vault.update_tokens("shopee", sid, data, tokens.expire_at)
 
 
 class ShopeeClient:
@@ -180,11 +190,19 @@ class ShopeeClient:
         self.tokens.save(tokens)
         return tokens
 
-    async def refresh(self) -> ShopTokens:
+    async def refresh(self, force: bool = False) -> ShopTokens:
         current = self.tokens.load()
         if not current:
             raise RuntimeError("Toko belum diotorisasi. Jalankan: python -m livehost.main shopee-auth-url")
         sid = self._shop_id or current.shop_id
+        # refresh_token sekali pakai: klien live, sinkron KB, dan sinkron pesanan tidak boleh refresh bersamaan.
+        async with _REFRESH_LOCKS.setdefault(int(sid or 0), asyncio.Lock()):
+            current = self.tokens.load() or current
+            if not force and current.expire_at - time.time() >= 300:
+                return current  # klien lain sudah me-refresh selama kita menunggu
+            return await self._refresh_now(current, sid)
+
+    async def _refresh_now(self, current: ShopTokens, sid: int) -> ShopTokens:
         data = await self._public_post(
             "/api/v2/auth/access_token/get",
             {"refresh_token": current.refresh_token, "shop_id": sid, "partner_id": self.partner_id},

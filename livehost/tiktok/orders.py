@@ -2,7 +2,7 @@
 
 Status TikTok dipetakan ke status yang dipakai dashboard (status Shopee), supaya filter dan hitungan "perlu dikirim"
 berlaku untuk kedua platform. Status asli tetap disimpan di raw_status.
-Data pembeli tidak disimpan: TikTok tidak memberi username, dan alamat atau nama penerima tidak diambil.
+Data pembeli: TikTok tidak memberi username, jadi yang disimpan nama penerima saja. Alamat dan telepon tidak disimpan.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from ..db import Order, utcnow
 log = logging.getLogger(__name__)
 
 OVERLAP = 600
-STATUS = {"UNPAID": "UNPAID", "ON_HOLD": "READY_TO_SHIP", "AWAITING_SHIPMENT": "READY_TO_SHIP",
-          "PARTIALLY_SHIPPING": "PROCESSED", "AWAITING_COLLECTION": "PROCESSED", "IN_TRANSIT": "SHIPPED",
+STATUS = {"UNPAID": "UNPAID", "ON_HOLD": "ON_HOLD", "AWAITING_SHIPMENT": "READY_TO_SHIP",
+          "PARTIALLY_SHIPPING": "READY_TO_SHIP", "AWAITING_COLLECTION": "PROCESSED", "IN_TRANSIT": "SHIPPED",
           "DELIVERED": "TO_CONFIRM_RECEIVE", "COMPLETED": "COMPLETED", "CANCELLED": "CANCELLED"}
 
 
@@ -63,6 +63,10 @@ def upsert_tiktok_orders(sm, shop_id: str, orders: list[dict]) -> int:
             row.total_amount = float(total) if total not in (None, "") else (row.total_amount or 0.0)
             row.currency = pay.get("currency") or row.currency
             row.cod = o.get("is_cod", row.cod)
+            # TikTok tidak memberi username pembeli; yang disimpan hanya nama penerima, tanpa alamat dan telepon.
+            name = (o.get("recipient_address") or {}).get("name") or o.get("buyer_nickname")
+            if name:
+                row.buyer_username = str(name)[:120]
             first = lines[0] if lines else {}
             row.shipping_carrier = o.get("shipping_provider") or first.get("shipping_provider_name") \
                 or row.shipping_carrier

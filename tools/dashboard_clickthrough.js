@@ -100,7 +100,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   ok('Lanjutkan: back to live');
 
   // pages: each sidebar link shows exactly one view, header title follows, Back returns
-  for (const [h, title] of [['#pesanan', 'Toko dan pesanan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
+  for (const [h, title] of [['#pesanan', 'Audit pesanan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
     await page.click(`.side a[href="${h}"]`);
     await page.waitForFunction((t) => document.getElementById('viewTitle').textContent === t, title, { timeout: 3000 }).catch(() => {});
     const st = await page.evaluate(() => ({ shown: [...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id),

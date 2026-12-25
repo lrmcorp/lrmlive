@@ -163,7 +163,7 @@ class MarketShop(Base):
 
 
 class Order(Base):
-    """Pesanan Shopee dan TikTok Shop. Data pembeli disimpan seminimal mungkin: hanya username, tanpa alamat atau
+    """Pesanan Shopee dan TikTok Shop. Data pembeli disimpan seminimal mungkin: nama pembeli (username Shopee atau nama penerima TikTok), tanpa alamat atau
     telepon.
 
     Kunci order_sn: no. pesanan Shopee apa adanya (data lama tetap cocok), dan "tiktok:<id>" untuk TikTok Shop.
@@ -191,6 +191,16 @@ class Order(Base):
     shop_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     raw_status: Mapped[str | None] = mapped_column(String(40), nullable=True)  # status asli platform
+
+
+class SkuPack(Base):
+    """Isi per karton untuk satu kode barang (SKU), dipakai rekap pesanan per barang."""
+
+    __tablename__ = "sku_pack"
+    sku: Mapped[str] = mapped_column(String(120), primary_key=True)
+    pcs_per_carton: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class PushEvent(Base):

@@ -150,9 +150,9 @@ class Compositor:
         self._clip = ClipState(self._decoder(path), time.monotonic() + seconds)
 
     def hide_clip(self) -> None:
-        if self._clip:
-            self._clip.proc.kill()
-            self._clip = None
+        clip, self._clip = self._clip, None  # dipanggil dari dua thread: ambil sekali
+        if clip:
+            clip.proc.kill()
 
     def set_banner(self, text: str | None) -> None:
         self._banner = text
@@ -169,11 +169,12 @@ class Compositor:
                     reason = "stream avatar terputus"
                     break
                 avatar = np.frombuffer(raw, np.uint8).reshape(self.h, self.w, 3)
-                clip = None
-                if self._clip:
-                    craw = self._clip.proc.stdout.read(size)
-                    if len(craw) < size or time.monotonic() > self._clip.until:
-                        self.hide_clip()
+                clip, state = None, self._clip
+                if state:
+                    craw = state.proc.stdout.read(size)
+                    if len(craw) < size or time.monotonic() > state.until:
+                        if self._clip is state:
+                            self.hide_clip()
                     else:
                         clip = np.frombuffer(craw, np.uint8).reshape(self.h, self.w, 3)
                 frame = compose_frame(avatar, clip, self._banner)
@@ -181,6 +182,8 @@ class Compositor:
                 self.frames_out += 1
         except (BrokenPipeError, OSError) as e:
             reason = f"encoder/RTMP gagal: {e}"
+        except Exception as e:  # error apa pun harus menghentikan live, jangan mati diam-diam
+            reason = f"compositor error: {type(e).__name__}: {e}"
         finally:
             self.running = False
             self.hide_clip()

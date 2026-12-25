@@ -164,3 +164,13 @@ def test_websocket_rejects_with_4401(settings, sm, monkeypatch):
         with c.websocket_connect("/ws") as ws:
             ws.receive_json()
     assert e.value.code == 4401
+
+
+def test_security_headers_and_cross_origin_post(settings, sm, monkeypatch):
+    c = TestClient(make(settings, sm, monkeypatch))
+    r = c.get("/")
+    assert r.headers["x-frame-options"] == "DENY" and "frame-ancestors" in r.headers["content-security-policy"]
+    assert c.post("/api/login", json={"password": "rahasia-panjang"},
+                  headers={"origin": "https://evil.hasseedev.com"}).status_code == 403
+    assert c.post("/api/login", json={"password": "rahasia-panjang"},
+                  headers={"origin": "http://testserver"}).status_code == 200

@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -233,6 +233,20 @@ def create_app(ctx: Ctx) -> FastAPI:
         if ctx.orchestrator is None:
             raise HTTPException(409, "Live belum berjalan")
         return ctx.orchestrator
+
+    @app.middleware("http")
+    async def guard_headers(request: Request, call_next):
+        # Aksi yang mengubah data hanya boleh dari halaman dashboard sendiri (subdomain lain tidak bisa memalsukan).
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if origin and urlparse(origin).netloc != request.headers.get("host", ""):
+                return PlainTextResponse("Asal permintaan tidak diizinkan", status_code=403)
+        response = await call_next(request)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
 
     @app.get("/")
     def index():

@@ -92,9 +92,9 @@ sudo docker compose -f /home/ubuntu/lrmlive/deploy/docker-compose.yml up -d --fo
 
 ### c. Hubungkan toko dari dashboard
 
-Buka dashboard, menu **Audit pesanan** (bagian Kelola toko), pilih **Hubungkan toko Shopee**, login dengan akun toko, lalu izinkan.
+Buka dashboard, menu **Pengaturan** (bagian Toko terhubung), pilih **Hubungkan toko Shopee**, login dengan akun toko, lalu izinkan.
 Browser kembali ke dashboard, toko muncul di daftar **Toko terhubung**, dan sinkron pesanan pertama langsung berjalan
-(15 hari terakhir), lalu otomatis tiap 5 menit. Hanya akun **Pemilik** yang melihat tombol ini.
+(15 hari terakhir), lalu otomatis tiap 5 menit. Hanya akun **Pemilik** yang melihat tombol ini. Kalau tombolnya nonaktif, kunci app di langkah b belum terbaca server.
 
 Banyak toko Shopee:
 - Ulangi tombol yang sama untuk setiap toko. Di halaman login Shopee, pilih ganti akun sebelum login dengan toko berikutnya
@@ -147,7 +147,7 @@ file yang sama.
 
 ### c. Hubungkan toko
 
-Menu **Audit pesanan** (bagian Kelola toko), pilih **Hubungkan toko TikTok**, login dengan akun penjual, lalu izinkan. Satu login membawa
+Menu **Pengaturan** (bagian Toko terhubung), pilih **Hubungkan toko TikTok**, login dengan akun penjual, lalu izinkan. Satu login membawa
 semua toko di akun penjual itu; semuanya muncul di daftar. Untuk akun penjual lain, ulangi tombolnya.
 
 Status TikTok dipetakan ke status yang sama dengan Shopee supaya filter berlaku untuk keduanya

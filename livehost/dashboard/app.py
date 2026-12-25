@@ -534,7 +534,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     def back(platform: str, ok: bool, msg: str) -> RedirectResponse:
         q = f"toko={'terhubung' if ok else 'gagal'}&platform={platform}&pesan={quote(msg[:200])}"
-        return RedirectResponse(f"/?{q}#pesanan", status_code=303)
+        return RedirectResponse(f"/?{q}#pengaturan", status_code=303)
 
     def shop_out(row) -> dict:
         live = ctx.shopee.live_client().shop_id if (ctx.shopee is not None and row.platform == "shopee") else None

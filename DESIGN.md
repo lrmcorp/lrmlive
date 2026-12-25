@@ -17,19 +17,20 @@ Arah desain: gaya internal aplikasi LRM, sama dengan LRMsmm (lrmsosmed.playgo.id
 
 ## Kerangka
 
-Empat halaman, dipilih lewat alamat (`#live`, `#pesanan`, `#laporan`, `#akun`) supaya tombol Kembali dan tautan langsung jalan:
+Lima halaman, dipilih lewat alamat (`#live`, `#pesanan`, `#laporan`, `#pengaturan`, `#akun`) supaya tombol Kembali dan tautan langsung jalan:
 
 | Halaman | Isi |
 |---|---|
 | Pantau live | 4 angka, antrean admin (kolom kiri yang lebih lebar), ambil alih suara, komentar masuk, log ucapan AI |
-| Audit pesanan | papan toko per platform (jumlah pesanan, tanda merah perlu dikirim), filter periode, toko dan status, cari, daftar pesanan, rekap per kode barang (pembeli, pcs, karton, nominal), isi per karton, unduh CSV, kelola toko (hubungkan, sinkron, putuskan) |
+| Audit pesanan | papan toko per platform (jumlah pesanan, tanda merah perlu dikirim), filter periode, toko dan status, cari, daftar pesanan, rekap per kode barang (pembeli, pcs, karton, nominal), isi per karton, unduh CSV |
 | Laporan | ringkasan sesi dan tabel per jam, unduh CSV |
+| Pengaturan | toko terhubung (hubungkan, sinkron, putuskan), alamat callback untuk Shopee dan TikTok |
 | Akun | akun sendiri (ganti password, keluar); untuk pemilik juga daftar pengguna dan aktivitas admin |
 
 Tiga keadaan tata letak:
 
-- **1024 px ke atas:** sidebar putih (logo, 4 menu dengan angka antrean dan pesanan perlu dikirim, kartu pengguna, Keluar). Header lengket: judul halaman, jam WIB, status live, Jeda, Stop darurat.
-- **640 sampai 1023 px:** sidebar hilang, 4 tab di bawah layar. Jeda dan Stop tetap di header.
+- **1024 px ke atas:** sidebar putih (logo, 5 menu dengan angka antrean dan pesanan perlu dikirim, kartu pengguna, Keluar). Header lengket: judul halaman, jam WIB, status live, Jeda, Stop darurat.
+- **640 sampai 1023 px:** sidebar hilang, 5 tab di bawah layar. Jeda dan Stop tetap di header.
 - **Di bawah 640 px:** header hanya logo dan status; Jeda dan Stop jadi baris penuh di bawahnya selama live berjalan. Angka live jadi baris ringkas, daftar tidak bergulir di dalam kartu, tabel pesanan jadi kartu label-nilai, filter status bergeser ke samping.
 - **Teks sistem diperbesar di layar sempit:** header tidak menempel, tombol Jeda dan Stop bertumpuk, label pesanan di atas nilainya.
 

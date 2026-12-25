@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import re
 
+# Kata kasar: komentar berisi kata ini tidak dijawab, dan tidak pernah ikut diucapkan sebagai nama penonton.
+ABUSE_WORDS = {"anjing", "bangsat", "goblok", "tolol", "kontol", "babi", "bego", "penipu"}
+
+
+def err_text(e: BaseException) -> str:
+    """Pesan kesalahan yang tidak pernah kosong (httpx.ReadTimeout, misalnya, tidak membawa teks)."""
+    return str(e).strip() or f"tidak ada jawaban dari server ({type(e).__name__})"
+
+
 _SATUAN = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan",
            "sepuluh", "sebelas"]
 
@@ -127,7 +136,8 @@ def spoken_name(username: str, limit: int = 24) -> str:
     tidak terdengar seperti janji harga. 'rina_21' -> 'rina'."""
     words = re.sub(r"[^A-Za-zÀ-ÿ]+", " ", username).split()
     words = [w for w in words if not re.fullmatch(
-        r"(?i)(rp|rb|ribu|jt|juta|k|persen|diskon|promo|gratis|ongkir|voucher|cashback|murah|harga|free)", w)]
+        r"(?i)(rp|rb|ribu|jt|juta|k|persen|diskon|promo|gratis|ongkir|voucher|cashback|murah|harga|free)", w)
+             and w.lower() not in ABUSE_WORDS]
     name = " ".join(words)[:limit].strip()
     return name or "kak"
 
@@ -146,8 +156,13 @@ def speakable(text: str) -> str:
             return f"{terbilang(int(whole))} koma {' '.join(terbilang(int(d)) for d in frac)} {word}"
         return f"{terbilang(int(whole))} {word}"
 
-    text = re.sub(r"[Rr]p\.?\s*(\d+(?:[.,]\d{3})*)(?:,\d+)?", rp, text)
+    # "Rp1,5jt" dan "Rp59rb" lebih dulu: tanpa ini "Rp1" terbaca sendiri dan harganya salah ucap.
+    text = re.sub(r"\brp\.?\s*(\d+)(?:[.,](\d+))?\s*(rb|ribu|k|jt|juta)\b", lambda m: unit(m) + " rupiah", text,
+                  flags=re.IGNORECASE)
+    text = re.sub(r"\brp\.?\s*(\d+(?:[.,]\d{3})*)(?:,\d+)?", rp, text, flags=re.IGNORECASE)
     text = re.sub(r"\b(\d+)(?:[.,](\d+))?\s*(rb|ribu|k|jt|juta)\b", unit, text, flags=re.IGNORECASE)
+    text = re.sub(r"(\d+)[.,](\d+)\s*(?:%|persen\b)", lambda m: f"{terbilang(int(m.group(1)))} koma "
+                  f"{' '.join(terbilang(int(d)) for d in m.group(2))} persen", text)
     text = re.sub(r"(\d+)\s*%", lambda m: terbilang(int(m.group(1))) + " persen", text)
     text = re.sub(r"\d+(?:\.\d{3})+", lambda m: terbilang(int(m.group(0).replace(".", ""))), text)
     text = re.sub(r"\b\d+\b", lambda m: terbilang(int(m.group(0))), text)

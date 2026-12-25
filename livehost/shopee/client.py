@@ -35,6 +35,17 @@ class ShopeeError(RuntimeError):
         self.path, self.error, self.message = path, error, message
 
 
+def _json(r: httpx.Response, path: str) -> dict:
+    """Isi JSON, atau ShopeeError yang jelas saat server membalas halaman error (502 HTML, misalnya)."""
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ShopeeError(path, f"http_{r.status_code}", "balasan server tidak bisa dibaca, coba lagi nanti")
+    return data
+
+
 def sign(partner_key: str, *parts: Any) -> str:
     base = "".join(str(p) for p in parts)
     return hmac.new(partner_key.encode(), base.encode(), hashlib.sha256).hexdigest()
@@ -55,7 +66,7 @@ def verify_push(partner_key: str, url: str, body: bytes, authorization: str | No
         return False
     base = url.encode() + b"|" + body
     good = hmac.new(partner_key.encode(), base, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(good, authorization.strip().lower())
+    return hmac.compare_digest(good.encode(), authorization.strip().lower().encode())
 
 
 class TokenStore:
@@ -173,7 +184,7 @@ class ShopeeClient:
         s = sign(self._partner_key, self.partner_id, path, ts)
         q = {"partner_id": self.partner_id, "timestamp": ts, "sign": s}
         r = await self.http.post(f"{self.base_url}{path}", params=q, json=body)
-        data = r.json()
+        data = _json(r, path)
         if data.get("error"):
             raise ShopeeError(path, data.get("error", ""), data.get("message", ""))
         return data
@@ -190,7 +201,8 @@ class ShopeeClient:
         self.tokens.save(tokens)
         return tokens
 
-    async def refresh(self, force: bool = False) -> ShopTokens:
+    async def refresh(self, force: bool = False, rejected: str | None = None) -> ShopTokens:
+        """`rejected`: access_token yang baru ditolak Shopee. Kalau yang tersimpan sudah beda, cukup pakai itu."""
         current = self.tokens.load()
         if not current:
             raise RuntimeError("Toko belum diotorisasi. Jalankan: python -m livehost.main shopee-auth-url")
@@ -198,15 +210,24 @@ class ShopeeClient:
         # refresh_token sekali pakai: klien live, sinkron KB, dan sinkron pesanan tidak boleh refresh bersamaan.
         async with _REFRESH_LOCKS.setdefault(int(sid or 0), asyncio.Lock()):
             current = self.tokens.load() or current
+            if rejected and current.access_token != rejected:
+                return current
             if not force and current.expire_at - time.time() >= 300:
                 return current  # klien lain sudah me-refresh selama kita menunggu
             return await self._refresh_now(current, sid)
 
     async def _refresh_now(self, current: ShopTokens, sid: int) -> ShopTokens:
-        data = await self._public_post(
-            "/api/v2/auth/access_token/get",
-            {"refresh_token": current.refresh_token, "shop_id": sid, "partner_id": self.partner_id},
-        )
+        try:
+            data = await self._public_post(
+                "/api/v2/auth/access_token/get",
+                {"refresh_token": current.refresh_token, "shop_id": sid, "partner_id": self.partner_id},
+            )
+        except ShopeeError:
+            # Proses lain (serve dan run bisa jalan bersamaan) mungkin baru saja memakai refresh_token sekali pakai ini.
+            new = self.tokens.load()
+            if new and new.refresh_token != current.refresh_token:
+                return new
+            raise
         # refresh_token sekali pakai: simpan yang baru setiap kali.
         tokens = ShopTokens(data["access_token"], data["refresh_token"], time.time() + int(data["expire_in"]), sid)
         self.tokens.save(tokens)
@@ -221,7 +242,17 @@ class ShopeeClient:
         return t.access_token
 
     async def call(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
-        token = await self._access_token()
+        used = await self._access_token()
+        try:
+            return await self._call(method, path, used, params, body)
+        except ShopeeError as e:
+            # Token bisa ditolak sebelum waktunya (ejaan Shopee: invalid_acceess_token): perbarui lalu ulang sekali.
+            if not e.error.startswith("invalid_acce"):
+                raise
+            token = (await self.refresh(force=True, rejected=used)).access_token
+            return await self._call(method, path, token, params, body)
+
+    async def _call(self, method: str, path: str, token: str, params: dict | None, body: dict | None) -> dict:
         shop_id = self.shop_id
         ts = int(time.time())
         s = sign(self._partner_key, self.partner_id, path, ts, token, shop_id)
@@ -230,7 +261,7 @@ class ShopeeClient:
             q.update({k: (",".join(map(str, v)) if isinstance(v, (list, tuple)) else v) for k, v in params.items()})
         url = f"{self.base_url}{path}"
         r = await (self.http.get(url, params=q) if method == "GET" else self.http.post(url, params=q, json=body or {}))
-        data = r.json()
+        data = _json(r, path)
         if data.get("error"):
             raise ShopeeError(path, data.get("error", ""), data.get("message", ""))
         return data.get("response", data)
@@ -301,7 +332,7 @@ class ShopeeClient:
         q = {"partner_id": self.partner_id, "timestamp": ts, "access_token": token, "shop_id": self.shop_id, "sign": s}
         with path.open("rb") as f:
             r = await self.http.post(f"{self.base_url}{api}", params=q, files={"image": f})
-        data = r.json()
+        data = _json(r, api)
         if data.get("error"):
             raise ShopeeError(api, data["error"], data.get("message", ""))
         return data["response"]["image_url"]

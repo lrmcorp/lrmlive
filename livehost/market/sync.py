@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from sqlalchemy import func, select
 
 from ..db import Order, utcnow
+from ..textutil import err_text
 from ..shopee.client import ShopeeError
 from ..shopee.orders import PUSH_ORDER_STATUS, PUSH_TRACKING_NO, OrderSyncJob, mark_event
 from ..tiktok.client import TikTokError
 from ..tiktok.orders import TikTokOrderSync
-from .vault import CONNECTED, DISCONNECTED, NEEDS_LOGIN
+from .vault import CONNECTED, DISCONNECTED, EXPIRING, NEEDS_LOGIN
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ PUSH_AUTH_EXPIRING = 12
 LOGIN_PATHS = ("/api/v2/auth/access_token/get", "/api/v2/token/refresh")
 
 
-TRANSIENT = ("server", "busy", "inner", "internal", "limit", "too_many", "too many", "network", "timeout", "rate")
+TRANSIENT = ("server", "busy", "inner", "internal", "limit", "too_many", "too many", "network", "timeout")
 
 
 def needs_login(exc: Exception | None) -> bool:
@@ -34,7 +36,7 @@ def needs_login(exc: Exception | None) -> bool:
     if not isinstance(exc, (ShopeeError, TikTokError)) or exc.path not in LOGIN_PATHS:
         return False
     text = f"{getattr(exc, 'error', '')} {getattr(exc, 'code', '')} {exc.message}".lower()
-    return not any(w in text for w in TRANSIENT)
+    return not any(w in text for w in TRANSIENT) and not re.search(r"\brate\b", text)
 
 
 class MarketSync:
@@ -75,7 +77,10 @@ class MarketSync:
 
     async def run_forever(self) -> None:
         while True:
-            await self.run_once()
+            try:
+                await self.run_once()
+            except Exception:  # noqa: BLE001 - gangguan database sesaat tidak boleh mematikan sinkron selamanya
+                log.exception("Putaran sinkron pesanan gagal, dicoba lagi")
             await asyncio.sleep(self.interval)
 
     def disconnect(self, platform: str, shop_id: str) -> None:
@@ -96,7 +101,7 @@ class MarketSync:
             row = self.vault.get("shopee", shop_id)
             if row is not None and row.status == CONNECTED:
                 self.vault.record_sync("shopee", shop_id, row.last_sync_count or 0,
-                                       "Izin toko berakhir dalam 7 hari. Pilih Hubungkan ulang untuk memperpanjang.")
+                                       f"{EXPIRING}. Pilih Hubungkan ulang untuk memperpanjang.")
         mark_event(self.sm, event_id, None)
 
     async def handle_tiktok_webhook(self, event_id: int, shop_id: str | None, data: dict) -> None:
@@ -104,9 +109,11 @@ class MarketSync:
         try:
             oid = data.get("order_id")
             if oid and shop_id and self.vault.get("tiktok", shop_id) is not None:
-                await self.job("tiktok", str(shop_id)).refresh_orders([str(oid)])
+                job = self.job("tiktok", str(shop_id))
+                if job is not None:
+                    await job.refresh_orders([str(oid)])
         except Exception as e:  # noqa: BLE001
-            err = str(e)
+            err = err_text(e)
             log.warning("Webhook TikTok gagal diproses: %s", e)
         mark_event(self.sm, event_id, err)
 

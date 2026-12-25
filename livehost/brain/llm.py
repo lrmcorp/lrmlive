@@ -49,6 +49,9 @@ class ClaudeLLM:
         if self.model in _FALLBACK_MODELS:
             kwargs["betas"] = ["server-side-fallback-2026-07-01"]
             kwargs["fallbacks"] = "default"
+        # Naskah dan panduan gaya jauh lebih panjang dari balasan; batas 8 detik memutusnya di tengah jalan.
+        if max_tokens > 2000:
+            kwargs["timeout"] = 30.0 if max_tokens <= 4000 else 180.0
         try:
             resp = await self.client.beta.messages.create(**kwargs)
         except self.anthropic.RateLimitError as e:
@@ -57,6 +60,8 @@ class ClaudeLLM:
             raise LLMError(f"API {e.status_code}: {e.message}") from e
         except self.anthropic.APIConnectionError as e:
             raise LLMError(f"koneksi: {e}") from e
+        except self.anthropic.APIError as e:
+            raise LLMError(f"API: {e}") from e
         if resp.stop_reason == "refusal":
             raise LLMError("model menolak menjawab")
         if resp.stop_reason == "max_tokens":

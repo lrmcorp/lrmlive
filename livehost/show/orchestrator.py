@@ -20,7 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from sqlalchemy import select
 
-from ..brain.replies import ReplyEngine
+from ..brain.replies import ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
 from ..brain.triage import triage
 from ..db import AvatarBinding, Comment, LiveSession, SessionMetric, Utterance, utcnow
@@ -38,7 +38,7 @@ class RuleViolation(RuntimeError):
     pass
 
 
-from ..textutil import spoken_name  # noqa: E402  (dipakai juga oleh mesin balas komentar)
+from ..textutil import err_text, spoken_name  # noqa: E402  (dipakai juga oleh mesin balas komentar)
 
 
 def ensure_avatar_binding(sm, avatar_id: str, shop_id: int) -> None:
@@ -106,6 +106,9 @@ class Orchestrator:
         self.paused = False
         self.stop_reason: str | None = None
         self._tasks: list[asyncio.Task] = []
+        self._answers: set[asyncio.Task] = set()  # disimpan supaya tugas yang berjalan tidak dibuang garbage collector
+        self._refill: asyncio.Task | None = None
+        self._refill_at = 0.0
         self._current: asyncio.Task | None = None
         self._current_kind: str | None = None
         self._product_cycle = None
@@ -127,7 +130,9 @@ class Orchestrator:
         is_test = self.s.is_test_live  # aturan 6
         if not cover_image_url:
             cover_image_url = await self.live.upload_image(self.s.data_dir / "cover.jpg")
+        title = title[:200]
         sid = await self.live.create_session(title, cover_image_url, description, is_test=is_test)
+        self.shopee_session_id = sid  # dicatat segera: kalau langkah berikutnya gagal, sesi tetap bisa diakhiri
         detail = await self.live.get_session_detail(sid)
         stream = (detail.get("stream_url_list") or [{}])[0]
         products = [p.item_id for p in self.kb.products()]
@@ -139,7 +144,6 @@ class Orchestrator:
             s.add(rec)
             s.commit()
             self.session_id = rec.id
-        self.shopee_session_id = sid
 
         if self.compositor is not None:
             from ..shopee.client import push_address
@@ -150,8 +154,12 @@ class Orchestrator:
             self.compositor.start(push_address(stream))
         await self.live.start_session(sid, stream.get("domain_id", 0))
 
+        if self.stop_reason:  # compositor gagal atau admin menekan stop selagi live disiapkan
+            await self._abort_start(sid)
         self.running = True
         await self._next_product()  # langsung sorot produk pertama
+        if not self.running:
+            await self._abort_start(sid)
         self.bus.publish({"type": "status", "state": "live", "session_id": self.session_id, "is_test": is_test})
         log.info("Live dimulai: sesi %s (uji=%s)", sid, is_test)
         self._tasks = [
@@ -162,6 +170,15 @@ class Orchestrator:
         if self.kb_job is not None:
             self._tasks.append(asyncio.create_task(self._hot_stock_loop(), name="hotstock"))
         return self.session_id
+
+    async def _abort_start(self, sid: int) -> None:
+        """Stop datang saat live disiapkan. end_session mungkin terkirim sebelum start_session, jadi akhiri sekali lagi."""
+        self.running = False
+        try:
+            await self.live.end_session(sid)
+        except Exception as e:  # noqa: BLE001 - biasanya karena sudah berakhir
+            log.warning("end_session setelah batal mulai: %s", e)
+        raise RuntimeError(f"Live dihentikan sebelum mulai: {self.stop_reason}")
 
     async def wait(self) -> None:
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -180,19 +197,19 @@ class Orchestrator:
         except Exception:
             pass
         if self.compositor is not None:
-            self.compositor.stop()
+            await asyncio.to_thread(self.compositor.stop)  # bisa menunggu ffmpeg; jangan menahan dashboard
         try:
             if self.shopee_session_id:
                 await self.live.end_session(self.shopee_session_id)
         except Exception as e:
             log.error("Gagal end_session: %s", e)
-        for t in self._tasks:
+        for t in [*self._tasks, *self._answers, *([self._refill] if self._refill else [])]:
             if t is not asyncio.current_task():
                 t.cancel()
         with self.sm() as s:
-            rec = s.get(LiveSession, self.session_id)
+            rec = s.get(LiveSession, self.session_id) if self.session_id else None
             if rec:
-                rec.ended_at, rec.end_reason = utcnow(), reason
+                rec.ended_at, rec.end_reason = utcnow(), reason[:200]
                 s.commit()
         self.bus.publish({"type": "status", "state": "stopped", "reason": reason})
 
@@ -209,18 +226,21 @@ class Orchestrator:
         if comment_id:
             with self.sm() as s:
                 c = s.get(Comment, comment_id)
-                if c:
-                    c.status, c.reply_text = "manual", text
-                    s.commit()
+                if c is None or c.session_id != self.session_id:
+                    raise KeyError(comment_id)
+                c.status, c.reply_text = "manual", text
+                s.commit()
+            self.bus.publish({"type": "comment_update", "id": comment_id, "status": "manual"})
         self.queue.put_nowait(Spoken(PRIO_MANUAL, next(self.seq), "manual", text, comment_id=comment_id))
         self._interrupt_if_low_priority()
 
     def ignore_comment(self, comment_id: int) -> None:
         with self.sm() as s:
             c = s.get(Comment, comment_id)
-            if c:
-                c.status = "ignored"
-                s.commit()
+            if c is None or c.session_id != self.session_id:
+                raise KeyError(comment_id)
+            c.status = "ignored"
+            s.commit()
         self.bus.publish({"type": "comment_update", "id": comment_id, "status": "ignored"})
 
     async def ban_user(self, user_id: str) -> None:
@@ -246,12 +266,16 @@ class Orchestrator:
                 if key in self._seen_keys:
                     continue
                 self._seen_keys.add(key)
-                await self._on_comment(c, key)
+                try:
+                    await self._on_comment(c, key)
+                except Exception:  # satu komentar aneh tidak boleh menghentikan pembacaan komentar
+                    log.exception("Komentar dilewati")
             await asyncio.sleep(self.s.comment_poll_interval * self.s.time_scale)
 
     async def _on_comment(self, c: dict, key: str) -> None:
-        text = (c.get("comment") or c.get("content") or "").strip()
-        username = str(c.get("username") or c.get("user_name") or "kak")
+        # Postgres menolak karakter NUL dan teks yang melebihi lebar kolom.
+        text = str(c.get("comment") or c.get("content") or "").replace("\0", "").strip()[:2000]
+        username = str(c.get("username") or c.get("user_name") or "kak").replace("\0", "")[:120]
         tri = triage(text)
         norm = " ".join(text.lower().split())
         if tri.category == "question":
@@ -260,11 +284,13 @@ class Orchestrator:
                 tri = type(tri)("duplicate", 0)  # pertanyaan sama baru saja dijawab
             else:
                 self._recent_questions[norm] = self.clock()
+                if len(self._recent_questions) > 500:  # live semalaman: buang yang paling lama
+                    self._recent_questions.pop(next(iter(self._recent_questions)))
         # "seen": obrolan biasa, tidak perlu jawaban. Jangan "skipped": status itu masuk antrean admin.
         status = {"question": "queued", "greeting": "answered", "spam": "ignored", "abuse": "ignored",
                   "duplicate": "duplicate"}.get(tri.category, "seen")
         with self.sm() as s:
-            row = Comment(session_id=self.session_id, dedupe_key=key, user_id=str(c.get("user_id", "")),
+            row = Comment(session_id=self.session_id, dedupe_key=key[:120], user_id=str(c.get("user_id") or "")[:64],
                           username=username, text=text, category=tri.category, status=status)
             s.add(row)
             s.commit()
@@ -279,14 +305,20 @@ class Orchestrator:
             if tri.category != "question":  # penanya akan disebut namanya di jawaban
                 self._greet_names.append(name)
         if tri.category == "question":
-            asyncio.create_task(self._answer(cid, name, text, self.clock()))
+            t = asyncio.create_task(self._answer(cid, name, text, self.clock()))
+            self._answers.add(t)
+            t.add_done_callback(self._answers.discard)
 
     async def _answer(self, cid: int, name: str, text: str, received: float) -> None:
         async with self._answer_sem:
-            res = await self.replies.answer(name, text, self.focus_item_id)
+            try:
+                res = await self.replies.answer(name, text, self.focus_item_id)
+            except Exception as e:  # tanpa ini pertanyaan hilang diam-diam, tidak dijawab dan tidak sampai ke admin
+                log.exception("Mesin balasan gagal")
+                res = ReplyResult(escalation_line(name), escalated=True, admin_note=f"mesin balasan gagal: {err_text(e)}")
         with self.sm() as s:
             c = s.get(Comment, cid)
-            if c.status == "manual":  # admin sudah mengambil alih
+            if c is None or c.status in ("manual", "ignored"):  # admin sudah menangani
                 return
             c.reply_text = res.text
             c.ready_ms = int((self.clock() - received) * 1000 / self.s.time_scale)
@@ -298,6 +330,7 @@ class Orchestrator:
             self.stats["escalated"] += 1
             self.bus.publish({"type": "escalation", "id": cid, "username": username, "user_id": user_id, "text": text,
                               "note": res.admin_note, "draft": res.rejected_draft})
+            self.bus.publish({"type": "comment_update", "id": cid, "status": "escalated"})
         self.bus.publish({"type": "reply_ready", "id": cid, "text": res.text, "llm_ms": res.latency_ms,
                           "escalated": res.escalated})
         self.queue.put_nowait(Spoken(PRIO_REPLY, next(self.seq), "escalate" if res.escalated else "reply", res.text,
@@ -314,7 +347,12 @@ class Orchestrator:
             if self.paused:
                 await asyncio.sleep(0.2)
                 continue
-            sp = await self._next_utterance()
+            try:
+                sp = await self._next_utterance()
+            except Exception:  # noqa: BLE001 - gangguan database sesaat tidak boleh membuat live diam selamanya
+                log.exception("Gagal memilih ucapan berikutnya")
+                await asyncio.sleep(1)
+                continue
             if sp is None:
                 await asyncio.sleep(0.2 * self.s.time_scale)
                 continue
@@ -339,11 +377,14 @@ class Orchestrator:
 
     async def _next_utterance(self) -> Spoken | None:
         now = self.clock()
-        if not self.queue.empty():
+        while not self.queue.empty():
             sp = self.queue.get_nowait()
-            if sp.kind in ("reply", "escalate") and sp.received_mono and now - sp.received_mono > REPLY_MAX_AGE_SEC:
-                self._mark_skipped(sp.comment_id)
-                return await self._next_utterance()
+            if sp.kind in ("reply", "escalate"):
+                if self._handled_by_admin(sp.comment_id):
+                    continue  # admin sudah menjawab atau mengabaikan selagi jawaban AI mengantre
+                if sp.received_mono and now - sp.received_mono > REPLY_MAX_AGE_SEC:
+                    self._mark_skipped(sp.comment_id)
+                    continue
             return sp
         ts = self.s.time_scale
         if self._greet_names and now - self._last_greet >= self.s.greet_min_gap_sec * ts:
@@ -352,23 +393,37 @@ class Orchestrator:
             who = ", ".join(f"Kak {n}" for n in names)
             return Spoken(PRIO_GREET, next(self.seq), "greet",
                           f"Halo {who}, selamat datang di live kami! Mau tanya apa aja langsung tulis di komentar ya.")
-        if now - self._last_voucher >= self.s.voucher_every_sec * ts:
-            self._last_voucher = now
-            lines = await self.script.segment(self.focus_item_id, "voucher")
-            if lines:
-                self.script_lines.extendleft(reversed(lines))
-        elif now - self._last_cta >= self.s.cta_every_sec * ts:
-            self._last_cta = now
-            lines = await self.script.segment(self.focus_item_id, "cta")
-            if lines:
-                self.script_lines.extendleft(reversed(lines))
-        if not self.script_lines:
-            await self._next_product()
+        # Naskah ditulis LLM di latar belakang: selama menunggu, jawaban komentar dan teks admin tetap bisa diucapkan.
+        if self._refill is not None and self._refill.done():
+            t, self._refill = self._refill, None
+            if not t.cancelled() and t.exception() is not None:
+                log.error("Naskah gagal disiapkan", exc_info=t.exception())
+        if self._refill is None:
+            if now - self._last_voucher >= self.s.voucher_every_sec * ts:
+                self._last_voucher = now
+                self._refill = asyncio.create_task(self._insert_segment("voucher"))
+            elif now - self._last_cta >= self.s.cta_every_sec * ts:
+                self._last_cta = now
+                self._refill = asyncio.create_task(self._insert_segment("cta"))
+            elif not self.script_lines and now >= self._refill_at:
+                self._refill_at = now + 5 * ts  # LLM sedang gagal: jangan dipanggil terus tanpa jeda
+                self._refill = asyncio.create_task(self._next_product())
         if self.script_lines:
             ln = self.script_lines.popleft()
             prio = PRIO_PROMO if ln.kind in ("cta", "voucher") else PRIO_SCRIPT
             return Spoken(prio, next(self.seq), ln.kind, ln.text, ln.fact_ids, ln.item_id)
         return None
+
+    async def _insert_segment(self, kind: str) -> None:
+        lines = await self.script.segment(self.focus_item_id, kind)
+        self.script_lines.extendleft(reversed(lines))
+
+    def _handled_by_admin(self, comment_id: int | None) -> bool:
+        if not comment_id:
+            return False
+        with self.sm() as s:
+            c = s.get(Comment, comment_id)
+            return c is not None and c.status in ("manual", "ignored")
 
     async def _next_product(self) -> None:
         products = [p for p in self.kb.products() if any(v.stock > 0 for v in p.variants)]
@@ -422,6 +477,7 @@ class Orchestrator:
             s.commit()
         if sp.kind == "reply":
             self.stats["answered"] += 1
+            self.bus.publish({"type": "comment_update", "id": sp.comment_id, "status": "answered"})
         self.guard.add(sp.text)
         self.bus.publish({"type": "utterance", "kind": sp.kind, "text": sp.text, "fact_ids": sp.fact_ids,
                           "comment_id": sp.comment_id})

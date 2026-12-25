@@ -20,7 +20,7 @@ import logging
 import os
 import secrets
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .brain.llm import ClaudeLLM, FakeLLM
@@ -167,14 +167,22 @@ async def cmd_run(args) -> None:
 
     compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
     orch, bus = build(s, sm, client, make_llm(s), tts, avatar, compositor, kb_job)
+    # Dashboard selama live sama lengkapnya dengan mode siaga: toko, pesanan, dan push tetap jalan.
+    from .market.sync import MarketSync
+
+    tiktok = make_tiktok_app(s, shopee.vault)
+    market = MarketSync(sm, shopee.vault, shopee, tiktok, s.order_sync_interval)
     try:
         await orch.start(args.title)
         tasks = [asyncio.create_task(orch.wait()), asyncio.create_task(kb_job.run_forever()),
-                 asyncio.create_task(serve_dashboard(s, sm, bus, orch))]
+                 asyncio.create_task(serve_dashboard(s, sm, bus, orch, shopee, market, tiktok)),
+                 asyncio.create_task(market.run_forever())]
         await asyncio.gather(*tasks)
     finally:
         await orch.emergency_stop("proses dihentikan")
-        await shopee.aclose()
+        for app in (shopee, tiktok):
+            if app:
+                await app.aclose()
 
 
 async def cmd_serve(args) -> None:
@@ -214,7 +222,9 @@ async def cmd_sync(args) -> None:
     client = make_shopee(s, sm).live_client() if s.shopee_partner_id else None
     job = KbSyncJob(sm, s, client)
     await job.run_once()
-    print("OK" if not job.last_error else f"GAGAL: {job.last_error}")
+    if job.last_error:
+        raise SystemExit(f"GAGAL: {job.last_error}")
+    print("OK")
 
 
 async def cmd_style(args) -> None:
@@ -238,8 +248,23 @@ def cmd_add_human(args) -> None:
 
     s = load_settings()
     metrics = json.loads(args.metrics) if args.metrics else {}
-    sid = add_human_session(make_sessionmaker(s.database_url), s.shopee_shop_id, datetime.fromisoformat(args.start),
-                            datetime.fromisoformat(args.end), metrics=metrics)
+    sm = make_sessionmaker(s.database_url)
+    shop_id = s.shopee_shop_id
+    if not shop_id and s.token_enc_key:  # sama dengan toko live: toko Shopee pertama yang terhubung
+        shops = make_vault(s, sm).shops("shopee")
+        shop_id = int(min(shops, key=lambda r: r.id).shop_id) if shops else 0
+    if not shop_id:
+        raise SystemExit("Toko live belum diketahui: isi SHOPEE_SHOP_ID atau hubungkan toko dulu.")
+
+    def when(v: str) -> datetime:
+        dt = datetime.fromisoformat(v)
+        dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone(timedelta(hours=7)))  # tanpa zona berarti WIB
+        return dt.astimezone(timezone.utc)
+
+    start, end = when(args.start), when(args.end)
+    if end <= start:
+        raise SystemExit("Waktu selesai harus setelah waktu mulai.")
+    sid = add_human_session(sm, shop_id, start, end, metrics=metrics)
     print(f"Sesi manusia tercatat: {sid}")
 
 

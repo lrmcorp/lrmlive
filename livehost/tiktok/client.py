@@ -52,7 +52,18 @@ def verify_webhook(app_key: str, app_secret: str, body: bytes, authorization: st
     if not authorization or not app_secret:
         return False
     good = hmac.new(app_secret.encode(), app_key.encode() + body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(good, authorization.strip().lower())
+    return hmac.compare_digest(good.encode(), authorization.strip().lower().encode())
+
+
+def _json(r: httpx.Response, path: str) -> dict:
+    """Isi JSON, atau TikTokError yang jelas saat server membalas halaman error (502 HTML, misalnya)."""
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise TikTokError(path, f"http_{r.status_code}", "balasan server tidak bisa dibaca, coba lagi nanti")
+    return data
 
 
 class TikTokApp:
@@ -81,7 +92,7 @@ class TikTokApp:
     async def _token_request(self, path: str, params: dict) -> dict:
         r = await self.http.get(f"{self.auth_base}{path}", params={"app_key": self.app_key,
                                                                    "app_secret": self._secret, **params})
-        data = r.json()
+        data = _json(r, path)
         if data.get("code") not in (0, "0"):
             raise TikTokError(path, data.get("code"), data.get("message", ""))
         return data["data"]
@@ -128,8 +139,15 @@ class TikTokApp:
             async with lock:
                 t = self.vault.tokens("tiktok", shop_id) or t
                 if float(t.get("expire_at") or 0) - time.time() < 600:
-                    d = await self._token_request("/api/v2/token/refresh", {"refresh_token": t["refresh_token"],
-                                                                            "grant_type": "refresh_token"})
+                    try:
+                        d = await self._token_request("/api/v2/token/refresh", {"refresh_token": t["refresh_token"],
+                                                                                "grant_type": "refresh_token"})
+                    except TikTokError:
+                        # Proses lain (serve dan run bisa jalan bersamaan) mungkin baru saja me-refresh.
+                        new = self.vault.tokens("tiktok", shop_id)
+                        if not new or new["refresh_token"] == t["refresh_token"]:
+                            raise
+                        return new["access_token"], row.cipher or ""
                     t, exp = self._pack(d)
                     if row.seller_id:
                         self.vault.update_seller_tokens("tiktok", row.seller_id, t, exp)
@@ -147,7 +165,7 @@ class TikTokApp:
         headers = {"x-tts-access-token": access_token, "content-type": "application/json"}
         r = await self.http.request(method, f"{self.api_base}{path}", params=q, headers=headers,
                                     content=raw.encode() if raw else None)
-        data = r.json()
+        data = _json(r, path)
         if data.get("code") not in (0, "0"):
             raise TikTokError(path, data.get("code"), data.get("message", ""))
         return data.get("data") or {}

@@ -24,6 +24,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 log = logging.getLogger(__name__)
 
+START_SEC, STALL_SEC = 60.0, 15.0  # batas menunggu frame pertama, dan batas macet sesudahnya
+
 # Label AI sengaja berupa konstanta, tidak bisa dikonfigurasi (aturan 2).
 AI_LABEL_TEXT = "AI"
 AI_LABEL_SUBTEXT = "Host ini adalah AI"
@@ -119,6 +121,8 @@ class Compositor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.frames_out = 0
+        self._procs: tuple = ()
+        self._deadline = 0.0
         self.running = False
 
     def _decoder(self, src: str, extra: list[str] | None = None) -> subprocess.Popen:
@@ -144,6 +148,22 @@ class Compositor:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5)
+            if self._thread.is_alive():  # macet membaca avatar atau menulis RTMP: siaran harus benar-benar berhenti
+                self._kill()
+                self._thread.join(timeout=5)
+
+    def _kill(self) -> None:
+        for p in self._procs:
+            p.kill()
+        self.hide_clip()
+
+    def _watch(self) -> None:
+        """Stream yang diam tanpa menutup koneksi tidak memberi galat; putuskan supaya live berhenti (aturan 3)."""
+        while self.running and not self._stop.wait(0.5):
+            if self.running and time.monotonic() > self._deadline:
+                log.error("Tidak ada frame baru, proses video diputus")
+                self._kill()
+                return
 
     def show_clip(self, path: str, seconds: float) -> None:
         self.hide_clip()
@@ -159,8 +179,20 @@ class Compositor:
 
     def _run(self, push_url: str) -> None:
         size = self.w * self.h * 3
-        dec, enc = self._decoder(self.avatar_url), self._encoder(push_url)
+        dec = None
+        try:
+            dec = self._decoder(self.avatar_url)
+            enc = self._encoder(push_url)
+        except OSError as e:  # ffmpeg tidak terpasang: tanpa ini live jalan tanpa gambar dan tanpa peringatan
+            if dec:
+                dec.kill()
+            if self.on_failure:
+                self.on_failure(f"ffmpeg tidak bisa dijalankan: {e}")
+            return
+        self._procs = (dec, enc)
+        self._deadline = time.monotonic() + START_SEC
         self.running = True
+        threading.Thread(target=self._watch, daemon=True).start()
         reason = "dihentikan"
         try:
             while not self._stop.is_set():
@@ -180,6 +212,7 @@ class Compositor:
                 frame = compose_frame(avatar, clip, self._banner)
                 enc.stdin.write(frame.tobytes())
                 self.frames_out += 1
+                self._deadline = time.monotonic() + STALL_SEC
         except (BrokenPipeError, OSError) as e:
             reason = f"encoder/RTMP gagal: {e}"
         except Exception as e:  # error apa pun harus menghentikan live, jangan mati diam-diam
@@ -188,10 +221,11 @@ class Compositor:
             self.running = False
             self.hide_clip()
             dec.kill()
+            dec.wait()  # jangan tinggalkan proses zombie
             try:  # tutup encoder dengan rapi agar stream/file ditutup benar
                 enc.stdin.close()
                 enc.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 enc.kill()
-            if reason != "dihentikan" and self.on_failure:
+            if not self._stop.is_set() and reason != "dihentikan" and self.on_failure:
                 self.on_failure(reason)

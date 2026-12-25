@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def _env(name: str, default: str | None = None) -> str | None:
-    return os.environ.get(name, default)
+    return os.environ.get(name) or default  # "NAMA=" yang dibiarkan kosong berarti pakai bawaan
 
 
 def secret(name: str) -> str | None:

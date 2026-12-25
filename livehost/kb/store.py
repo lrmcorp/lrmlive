@@ -106,7 +106,9 @@ class KnowledgeBase:
         tk = tokens(text)
         scored = []
         for p in self.products():
-            name_tokens = tokens(p.name) | {a.lower() for a in (p.aliases or [])}
+            name_tokens = tokens(p.name)
+            for a in p.aliases or []:
+                name_tokens |= tokens(a)  # "kaos polos" harus cocok per kata
             for v in p.variants:
                 name_tokens |= tokens(v.name)
             score = len(tk & name_tokens)

@@ -227,6 +227,7 @@ def test_connect_several_shops_one_click_each(settings, sm, monkeypatch):
     state, r = connect_shop(c, anon, 555, "k1")
     # Callback datang tanpa cookie (SameSite=Strict), cukup dengan state yang valid.
     assert r.status_code == 303 and "toko=terhubung" in r.headers["location"] and "Toko%20555" in r.headers["location"]
+    assert r.headers["location"].endswith("#pengaturan")
     _, r = connect_shop(c, anon, 777, "k2")
     assert "toko=terhubung" in r.headers["location"]
     shops = c.get("/api/shops").json()["shops"]

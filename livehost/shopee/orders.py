@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 
 from ..db import Order, PushEvent, utcnow
+from ..textutil import err_text
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ class OrderSyncJob:
                 self.last_count = n
                 return n
             except Exception as e:  # noqa: BLE001 - dicatat dan ditampilkan di dashboard
-                self.last_error, self.last_exc = str(e), e
+                self.last_error, self.last_exc = err_text(e), e
                 log.warning("Sinkron pesanan Shopee gagal: %s", e)
                 return 0
             finally:
@@ -119,9 +120,10 @@ class OrderSyncJob:
             while True:
                 resp = await self.client.get_order_list(start, end, cursor, field="update_time")
                 sns += [o["order_sn"] for o in resp.get("order_list", [])]
-                if not resp.get("more"):
+                nxt = resp.get("next_cursor") or ""
+                if not resp.get("more") or not nxt or nxt == cursor:  # kursor tidak maju: jangan berputar selamanya
                     break
-                cursor = resp.get("next_cursor", "")
+                cursor = nxt
             start = end
         await self.refresh_orders(list(dict.fromkeys(sns)))
         await self.fill_tracking()
@@ -176,7 +178,7 @@ class OrderSyncJob:
                 else:
                     await self.fetch_tracking(sn, data.get("package_number"))
         except Exception as e:  # noqa: BLE001
-            err = str(e)
+            err = err_text(e)
             log.warning("Push %s gagal diproses: %s", code, e)
         mark_event(self.sm, event_id, err)
 

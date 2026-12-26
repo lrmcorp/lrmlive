@@ -23,8 +23,9 @@ from sqlalchemy import select
 from ..brain.replies import ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
 from ..brain.triage import triage
-from ..db import AvatarBinding, Comment, LiveSession, SessionMetric, Utterance, utcnow
+from ..db import AppSetting, AvatarBinding, Comment, LiveSession, SessionMetric, Utterance, utcnow
 from ..kb.store import KnowledgeBase
+from ..media.characters import DEFAULT, get_character, persona
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,27 @@ def ensure_avatar_binding(sm, avatar_id: str, shop_id: int) -> None:
         if not by_avatar:
             s.add(AvatarBinding(avatar_id=avatar_id, shop_id=shop_id))
             s.commit()
+
+
+def choose_avatar(sm, avatar_id: str, shop_id: int) -> None:
+    """Pemilik mengganti karakter toko. Aturan 4 tetap: karakter milik toko lain ditolak, dan toko hanya punya satu."""
+    with sm() as s:
+        taken = s.get(AvatarBinding, avatar_id)
+        if taken:
+            if taken.shop_id != shop_id:
+                raise RuleViolation(f"Karakter ini sudah dipakai toko {taken.shop_id}. Satu karakter hanya untuk satu toko.")
+            return
+        for old in s.scalars(select(AvatarBinding).where(AvatarBinding.shop_id == shop_id)):
+            s.delete(old)
+        s.flush()  # hapus dulu, baru tambah: shop_id unik
+        s.add(AvatarBinding(avatar_id=avatar_id, shop_id=shop_id))
+        s.commit()
+
+
+def saved_character(sm) -> str:
+    with sm() as s:
+        row = s.get(AppSetting, "character")
+        return get_character(row.value if row else DEFAULT).id
 
 
 class EventBus:
@@ -87,6 +109,7 @@ class Spoken:
     comment_id: int | None = field(default=None, compare=False)
     received_mono: float | None = field(default=None, compare=False)
     started: bool = field(default=False, compare=False)
+    asked: dict | None = field(default=None, compare=False)  # komentar yang dijawab: username dan text
 
 
 class Orchestrator:
@@ -105,6 +128,15 @@ class Orchestrator:
         self.running = False
         self.paused = False
         self.stop_reason: str | None = None
+        self.focus_name = ""
+        self._thinking: dict[int, dict] = {}  # komentar yang sedang dicarikan jawaban
+        self._writing: str | None = None  # bagian naskah yang sedang ditulis
+        self._speaking: dict | None = None
+        # Karakter bawaan hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
+        self.stage = speaker.avatar if hasattr(speaker.avatar, "set_character") else None
+        self._style_base = (replies.system, script.system)
+        if self.stage is not None:
+            self._apply_character(saved_character(sm))
         self._tasks: list[asyncio.Task] = []
         self._answers: set[asyncio.Task] = set()  # disimpan supaya tugas yang berjalan tidak dibuang garbage collector
         self._refill: asyncio.Task | None = None
@@ -124,9 +156,53 @@ class Orchestrator:
         self._last_greet = 0.0
         self.stats = {"comments": 0, "answered": 0, "escalated": 0, "skipped": 0, "interrupted": 0}
 
+    @property
+    def shop_id(self) -> int:
+        return int(self.s.shopee_shop_id or getattr(self.live, "shop_id", 0) or 0)
+
+    def voice_file(self, cid: str):
+        """Suara khusus karakter kalau dipasang: data/voices/<id>.onnx. None berarti memakai suara bawaan."""
+        p = self.s.data_dir / "voices" / f"{cid}.onnx"
+        return p if p.exists() else None
+
+    def _apply_character(self, cid: str) -> None:
+        c = get_character(cid)
+        self.stage.set_character(c.id)
+        self.replies.system, self.script.system = (x + persona(c) for x in self._style_base)
+        if hasattr(self.speaker.tts, "use_voice"):
+            v = self.voice_file(c.id)
+            self.speaker.tts.use_voice(str(v) if v else None)
+
+    def set_character(self, cid: str) -> None:
+        """Pilih karakter. Berlaku langsung, juga saat live, dan diingat setelah restart."""
+        if self.stage is None:
+            raise RuleViolation("Avatar sekarang memakai LiveTalking; gantilah avatarnya di server LiveTalking.")
+        if self.shop_id:
+            choose_avatar(self.sm, cid, self.shop_id)
+        with self.sm() as s:
+            s.merge(AppSetting(key="character", value=cid, updated_at=utcnow()))
+            s.commit()
+        self._apply_character(cid)
+        self.bus.publish({"type": "character", "id": cid, "name": get_character(cid).name})
+
+    def activity(self) -> dict:
+        """Apa yang sedang dikerjakan AI, untuk layar pantau. Hanya membaca memori; panggil dari event loop."""
+        if not self.running:
+            return {"doing": "off"}
+        nxt = [{"kind": x.kind, "text": x.text, "asked": x.asked} for x in sorted(self.queue._queue)[:3]]
+        nxt += [{"kind": x.kind, "text": x.text, "asked": None} for x in itertools.islice(self.script_lines, 3)]
+        thinking = [dict(v) for v in list(self._thinking.values())[:5]]
+        doing = ("speaking" if self._speaking else "paused" if self.paused else "thinking" if thinking
+                 else "writing" if self._writing else "waiting")
+        return {"doing": doing, "speaking": self._speaking, "thinking": thinking, "writing": self._writing,
+                "next": nxt[:3], "waiting": self.queue.qsize(), "product": self.focus_name}
+
     async def start(self, title: str, cover_image_url: str = "", description: str = "Live dengan host AI") -> int:
-        shop_id = self.s.shopee_shop_id or getattr(self.live, "shop_id", 0)
-        ensure_avatar_binding(self.sm, self.s.avatar_id, shop_id)
+        shop_id = self.shop_id
+        if self.stage is not None:
+            choose_avatar(self.sm, self.stage.character.id, shop_id)
+        else:
+            ensure_avatar_binding(self.sm, self.s.avatar_id, shop_id)
         is_test = self.s.is_test_live  # aturan 6
         if not cover_image_url:
             cover_image_url = await self.live.upload_image(self.s.data_dir / "cover.jpg")
@@ -310,12 +386,15 @@ class Orchestrator:
             t.add_done_callback(self._answers.discard)
 
     async def _answer(self, cid: int, name: str, text: str, received: float) -> None:
+        self._thinking[cid] = {"username": name, "text": text}
         async with self._answer_sem:
             try:
                 res = await self.replies.answer(name, text, self.focus_item_id)
             except Exception as e:  # tanpa ini pertanyaan hilang diam-diam, tidak dijawab dan tidak sampai ke admin
                 log.exception("Mesin balasan gagal")
                 res = ReplyResult(escalation_line(name), escalated=True, admin_note=f"mesin balasan gagal: {err_text(e)}")
+            finally:
+                self._thinking.pop(cid, None)
         with self.sm() as s:
             c = s.get(Comment, cid)
             if c is None or c.status in ("manual", "ignored"):  # admin sudah menangani
@@ -334,7 +413,8 @@ class Orchestrator:
         self.bus.publish({"type": "reply_ready", "id": cid, "text": res.text, "llm_ms": res.latency_ms,
                           "escalated": res.escalated})
         self.queue.put_nowait(Spoken(PRIO_REPLY, next(self.seq), "escalate" if res.escalated else "reply", res.text,
-                                     res.fact_ids, res.item_ids[0] if res.item_ids else None, cid, received))
+                                     res.fact_ids, res.item_ids[0] if res.item_ids else None, cid, received,
+                                     asked={"username": name, "text": text}))
         self._interrupt_if_low_priority()
 
     def _interrupt_if_low_priority(self) -> None:
@@ -415,8 +495,14 @@ class Orchestrator:
         return None
 
     async def _insert_segment(self, kind: str) -> None:
-        lines = await self.script.segment(self.focus_item_id, kind)
-        self.script_lines.extendleft(reversed(lines))
+        self.script_lines.extendleft(reversed(await self._write(self.focus_item_id, kind)))
+
+    async def _write(self, item_id: int | None, kind: str) -> list[ScriptLine]:
+        self._writing = kind
+        try:
+            return await self.script.segment(item_id, kind)
+        finally:
+            self._writing = None
 
     def _handled_by_admin(self, comment_id: int | None) -> bool:
         if not comment_id:
@@ -428,7 +514,7 @@ class Orchestrator:
     async def _next_product(self) -> None:
         products = [p for p in self.kb.products() if any(v.stock > 0 for v in p.variants)]
         if not products:
-            lines = await self.script.segment(None, "break")
+            lines = await self._write(None, "break")
             self.script_lines.extend(lines)
             return
         ids = [p.item_id for p in products]
@@ -438,9 +524,10 @@ class Orchestrator:
         if nxt == ids[0] and self.focus_item_id is not None:
             self._rotations += 1
             if self._rotations % 2 == 0:  # jeda tiap 2 putaran
-                self.script_lines.extend(await self.script.segment(None, "break"))
+                self.script_lines.extend(await self._write(None, "break"))
         self.focus_item_id = nxt
         product = next(p for p in products if p.item_id == nxt)
+        self.focus_name = product.name
         try:
             await self.live.show_item(self.shopee_session_id, nxt)
         except Exception as e:
@@ -451,8 +538,8 @@ class Orchestrator:
         if product.clip_path and self.compositor is not None:
             # Klip demo asli diputar bersama avatar yang tetap bicara (aturan 3).
             self.compositor.show_clip(product.clip_path, seconds=25)
-            self.script_lines.extend(await self.script.segment(nxt, "clip"))
-        self.script_lines.extend(await self.script.segment(nxt, "detail"))
+            self.script_lines.extend(await self._write(nxt, "clip"))
+        self.script_lines.extend(await self._write(nxt, "detail"))
 
     def _requeue(self, sp: Spoken) -> None:
         if sp.kind in ("script", "cta", "voucher"):
@@ -481,7 +568,11 @@ class Orchestrator:
         self.guard.add(sp.text)
         self.bus.publish({"type": "utterance", "kind": sp.kind, "text": sp.text, "fact_ids": sp.fact_ids,
                           "comment_id": sp.comment_id})
-        await self.speaker.say(sp.text)
+        self._speaking = {"kind": sp.kind, "text": sp.text, "asked": sp.asked, "since": time.time()}
+        try:
+            await self.speaker.say(sp.text)
+        finally:
+            self._speaking = None
 
     def _mark_skipped(self, comment_id: int | None) -> None:
         if not comment_id:

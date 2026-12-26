@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -26,6 +27,10 @@ from sqlalchemy.exc import IntegrityError
 
 from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, as_utc, utcnow
 from ..market.vault import EXPIRING
+from ..media import characters as ch
+from ..media.compositor import compose_frame, jpeg
+from ..media.stage import pose, talk_pattern
+from ..show.orchestrator import RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
 
@@ -198,8 +203,18 @@ class StopIn(BaseModel):
     reason: str = Field("tombol stop darurat", max_length=200)
 
 
+class CharacterIn(BaseModel):
+    id: str = Field(max_length=40)
+
+
 class BanIn(BaseModel):
     user_id: str = Field(max_length=64)
+
+
+@lru_cache(maxsize=16)
+def _portrait(cid: str) -> bytes:
+    """Foto karakter untuk kartu pemilih: kepala dan bahu."""
+    return jpeg(ch.render(cid, 540, 960)[150:750], 270)
 
 
 def create_app(ctx: Ctx) -> FastAPI:
@@ -441,6 +456,64 @@ def create_app(ctx: Ctx) -> FastAPI:
         return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
                 "session_id": o.session_id, "is_test": ctx.settings.is_test_live, "focus_item_id": o.focus_item_id,
                 "stats": o.stats, "stop_reason": o.stop_reason}
+
+    @app.get("/api/activity", dependencies=[Depends(auth)])
+    async def activity():
+        return ctx.orchestrator.activity() if ctx.orchestrator else {"doing": "off"}
+
+    def stage():
+        return ctx.orchestrator.stage if ctx.orchestrator else None
+
+    def image(data: bytes, source: str) -> Response:
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Preview": source})
+
+    @app.get("/api/preview.jpg", dependencies=[Depends(auth)])
+    def preview(character: str | None = None):
+        """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio karakter.
+        Dengan `character`: contoh karakter itu sedang bicara, sebelum dipakai."""
+        o = ctx.orchestrator
+        if character is not None:
+            if character not in ch.CHARACTERS:
+                raise HTTPException(404, "Karakter tidak ada")
+            t = time.monotonic()
+            blink, dx, dy = pose(t)
+            frame = ch.render(character, 360, 640, talk_pattern(t % 6) if t % 6 < 4 else 0, blink, dx // 2, dy // 2)
+            return image(jpeg(compose_frame(frame), 360), "contoh")
+        sent = getattr(o.compositor, "latest", None) if o and o.compositor else None
+        if sent is not None:
+            return image(jpeg(sent, 360), "live")
+        if stage() is None:
+            raise HTTPException(404, "Gambar baru ada setelah live berjalan.")
+        return image(jpeg(compose_frame(stage().image(360, 640)), 360), "studio")
+
+    @app.get("/api/characters", dependencies=[Depends(auth)])
+    def characters():
+        st, o = stage(), ctx.orchestrator
+        return {"selected": st.character.id if st else None, "available": st is not None,
+                "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look,
+                           "own_voice": bool(o and o.voice_file(c.id))} for c in ch.CHARACTERS.values()]}
+
+    @app.get("/api/characters/{cid}.jpg", dependencies=[Depends(auth)])
+    def character_photo(cid: str):
+        if cid not in ch.CHARACTERS:
+            raise HTTPException(404, "Karakter tidak ada")
+        return Response(_portrait(cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/api/character")
+    async def pick_character(body: CharacterIn, me: AdminUser = Depends(owner)):
+        if body.id not in ch.CHARACTERS:
+            raise HTTPException(404, "Karakter tidak ada")
+        o = orch()
+        if o.stage is not None:
+            # Digambar dulu di thread lain, supaya siaran yang sedang jalan tidak tersendat saat berganti.
+            size = (o.compositor.w, o.compositor.h) if o.compositor else (360, 640)
+            await run_in_threadpool(o.stage.warm, *size, body.id)
+        try:
+            o.set_character(body.id)
+        except RuleViolation as e:
+            raise HTTPException(409, str(e))
+        audit(me, "ganti karakter", ch.CHARACTERS[body.id].name)
+        return {"ok": True}
 
     @app.get("/api/comments", dependencies=[Depends(auth)])
     def comments(status: str | None = None, limit: int = Query(100, ge=1, le=500)):

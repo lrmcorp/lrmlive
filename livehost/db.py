@@ -84,6 +84,15 @@ class AvatarBinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AppSetting(Base):
+    """Pilihan yang diubah dari dashboard dan harus bertahan setelah restart, mis. karakter host."""
+
+    __tablename__ = "app_setting"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class LiveSession(Base):
     __tablename__ = "live_session"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

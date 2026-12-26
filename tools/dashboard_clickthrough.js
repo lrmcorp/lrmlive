@@ -99,6 +99,25 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.waitForFunction(() => document.getElementById('state').dataset.state === 'live');
   ok('Lanjutkan: back to live');
 
+  // layar live dan pemilih karakter
+  await page.waitForSelector('#pvImg:not([hidden])', { timeout: 15000 });
+  const f1 = await page.getAttribute('#pvImg', 'src'); await page.waitForTimeout(1500);
+  check(f1 !== await page.getAttribute('#pvImg', 'src'), 'Layar live: picture keeps updating');
+  await page.waitForFunction(() => document.getElementById('nowText').textContent.length > 5, null, { timeout: 30000 });
+  ok(`Sedang dikerjakan AI: shows "${await page.textContent('#nowState')}" and the sentence being spoken`);
+  await page.click('#pvBig');
+  await page.waitForSelector('#bigImg:not([hidden])');
+  await page.click('#screenDlg [data-close]');
+  ok('Perbesar opens the large screen and Tutup closes it');
+  await page.click('.side a[href="#pengaturan"]');
+  await page.waitForFunction(() => document.querySelectorAll('.char').length === 6);
+  await page.click('.char:has(input[value=bima])');
+  await page.click('#chSave');
+  await page.click('#dlgOk');
+  await page.waitForFunction(() => document.getElementById('chNow').textContent === 'Dipakai: Bima', null, { timeout: 15000 });
+  ok('Karakter host: 6 characters, switching to Bima during live asks for confirmation and is applied');
+  await page.click('.side a[href="#live"]');
+
   // pages: each sidebar link shows exactly one view, header title follows, Back returns
   for (const [h, title] of [['#pesanan', 'Audit pesanan'], ['#pengaturan', 'Pengaturan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
     await page.click(`.side a[href="${h}"]`);

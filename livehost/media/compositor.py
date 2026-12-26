@@ -12,7 +12,10 @@ avatar hilang, compositor TIDAK mengganti dengan rekaman; ia melapor gagal.
 
 from __future__ import annotations
 
+import io
 import logging
+import os
+import queue
 import subprocess
 import threading
 import time
@@ -104,6 +107,16 @@ def compose_frame(avatar: np.ndarray, clip: np.ndarray | None = None, banner: st
     return apply_ai_label(out)
 
 
+def jpeg(frame: np.ndarray, width: int) -> bytes:
+    """Frame untuk layar pratinjau dashboard."""
+    img = Image.fromarray(frame)
+    if img.width > width:
+        img = img.resize((width, round(img.height * width / img.width)), Image.BILINEAR)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=78)
+    return buf.getvalue()
+
+
 @dataclass
 class ClipState:
     proc: subprocess.Popen
@@ -113,9 +126,12 @@ class ClipState:
 class Compositor:
     """Proses frame di thread terpisah; ffmpeg untuk decode/encode."""
 
-    def __init__(self, avatar_url: str, width: int, height: int, fps: int, bitrate: str, on_failure=None):
+    def __init__(self, avatar_url: str, width: int, height: int, fps: int, bitrate: str, on_failure=None, source=None):
         self.avatar_url, self.w, self.h, self.fps, self.bitrate = avatar_url, width, height, fps, bitrate
         self.on_failure = on_failure
+        # `source` (Stage): frame dan suara dirender di proses ini. Tanpa itu, avatar dibaca dari `avatar_url`.
+        self.source = source
+        self.latest: np.ndarray | None = None  # frame terakhir yang dikirim, untuk layar pratinjau dashboard
         self._clip: ClipState | None = None
         self._banner: str | None = None
         self._stop = threading.Event()
@@ -131,13 +147,21 @@ class Compositor:
                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-    def _encoder(self, push_url: str) -> subprocess.Popen:
-        cmd = ["ffmpeg", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.w}x{self.h}",
-               "-r", str(self.fps), "-i", "-", "-i", self.avatar_url, "-map", "0:v", "-map", "1:a?",
+    def _encoder(self, push_url: str, audio_fd: int | None = None) -> subprocess.Popen:
+        audio = ["-i", self.avatar_url]
+        if audio_fd is not None:
+            from .stage import RATE
+
+            # Tanpa probesize kecil, ffmpeg menunggu banyak suara sebelum membaca gambar lagi: saling menunggu.
+            audio = ["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "512", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", f"pipe:{audio_fd}"]
+        cmd = ["ffmpeg", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64",
+               "-f", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", f"{self.w}x{self.h}", "-r", str(self.fps), "-i", "-", *audio, "-map", "0:v", "-map", "1:a?",
                "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", self.bitrate,
                "-g", str(self.fps * 2), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ar", "44100",
                "-f", "flv", push_url]
-        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                pass_fds=() if audio_fd is None else (audio_fd,))
 
     def start(self, push_url: str) -> None:
         self._stop.clear()
@@ -165,6 +189,95 @@ class Compositor:
                 self._kill()
                 return
 
+    def _run_source(self, push_url: str) -> None:
+        """Avatar dirender di proses ini: frame dan suara dihitung per 1/fps detik, jadi keduanya selalu selaras."""
+        from .stage import RATE
+
+        r, w = os.pipe()
+        try:
+            enc = self._encoder(push_url, r)
+        except OSError as e:
+            os.close(w)
+            if self.on_failure:
+                self.on_failure(f"ffmpeg tidak bisa dijalankan: {e}")
+            return
+        finally:
+            os.close(r)
+        self._procs = (enc,)
+        self._deadline = time.monotonic() + START_SEC
+        self.running = True
+        self.source.audio_wanted = True
+        # Suara ditulis thread sendiri: ffmpeg membaca gambar dan suara bergantian, satu thread bisa saling menunggu.
+        chunks: queue.Queue = queue.Queue(maxsize=self.fps * 10)
+
+        def pump() -> None:
+            try:
+                while (b := chunks.get()) is not None:
+                    while b:
+                        b = b[os.write(w, b):]
+            except OSError:
+                pass  # encoder mati; thread gambar yang melaporkan
+            finally:
+                os.close(w)
+
+        audio = threading.Thread(target=pump, daemon=True)
+        audio.start()
+        threading.Thread(target=self._watch, daemon=True).start()
+        reason = "dihentikan"
+        try:
+            self.source.warm(self.w, self.h)
+            t0, i, sent = time.monotonic(), 0, 0
+            data = None
+            while not self._stop.is_set():
+                late = time.monotonic() - (t0 + i / self.fps)
+                if late < 0:
+                    time.sleep(-late)
+                if late > 5:  # server sempat berhenti lama: mulai hitungan baru, jangan mengejar ratusan frame
+                    t0, i, sent = time.monotonic(), 0, 0
+                if data is None or late < 1.5 / self.fps:
+                    self.latest = compose_frame(self.source.image(self.w, self.h), self._clip_frame(), self._banner)
+                    data = self.latest.tobytes()
+                enc.stdin.write(data)  # tertinggal: kirim ulang frame terakhir supaya siaran tetap waktu nyata
+                i += 1
+                want = i * RATE // self.fps
+                chunks.put(self.source.pcm(want - sent), timeout=STALL_SEC)
+                sent = want
+                self.frames_out += 1
+                self._deadline = time.monotonic() + STALL_SEC
+        except (OSError, queue.Full) as e:
+            reason = f"encoder/RTMP gagal: {e or type(e).__name__}"
+        except Exception as e:  # error apa pun harus menghentikan live, jangan mati diam-diam
+            reason = f"compositor error: {type(e).__name__}: {e}"
+        finally:
+            self.running = False
+            self.latest = None
+            self.source.audio_wanted = False
+            self.hide_clip()
+            try:
+                chunks.put_nowait(None)
+            except queue.Full:
+                enc.kill()
+            try:
+                enc.stdin.close()
+                enc.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                enc.kill()
+                enc.wait()
+            if not self._stop.is_set() and self.on_failure:
+                self.on_failure(reason)
+
+    def _clip_frame(self) -> np.ndarray | None:
+        state = self._clip
+        if state is None:
+            return None
+        size = self.w * self.h * 3
+        raw = state.proc.stdout.read(size)
+        if len(raw) < size or time.monotonic() > state.until:
+            if self._clip is state:
+                self.hide_clip()
+            return None
+        return np.frombuffer(raw, np.uint8).reshape(self.h, self.w, 3)
+
     def show_clip(self, path: str, seconds: float) -> None:
         self.hide_clip()
         self._clip = ClipState(self._decoder(path), time.monotonic() + seconds)
@@ -178,6 +291,8 @@ class Compositor:
         self._banner = text
 
     def _run(self, push_url: str) -> None:
+        if self.source is not None:
+            return self._run_source(push_url)
         size = self.w * self.h * 3
         dec = None
         try:
@@ -201,15 +316,8 @@ class Compositor:
                     reason = "stream avatar terputus"
                     break
                 avatar = np.frombuffer(raw, np.uint8).reshape(self.h, self.w, 3)
-                clip, state = None, self._clip
-                if state:
-                    craw = state.proc.stdout.read(size)
-                    if len(craw) < size or time.monotonic() > state.until:
-                        if self._clip is state:
-                            self.hide_clip()
-                    else:
-                        clip = np.frombuffer(craw, np.uint8).reshape(self.h, self.w, 3)
-                frame = compose_frame(avatar, clip, self._banner)
+                frame = compose_frame(avatar, self._clip_frame(), self._banner)
+                self.latest = frame
                 enc.stdin.write(frame.tobytes())
                 self.frames_out += 1
                 self._deadline = time.monotonic() + STALL_SEC
@@ -219,6 +327,7 @@ class Compositor:
             reason = f"compositor error: {type(e).__name__}: {e}"
         finally:
             self.running = False
+            self.latest = None
             self.hide_clip()
             dec.kill()
             dec.wait()  # jangan tinggalkan proses zombie

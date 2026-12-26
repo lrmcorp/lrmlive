@@ -31,6 +31,7 @@ from .db import make_sessionmaker
 from .kb.store import KnowledgeBase
 from .kb.sync import KbSyncJob, seed_demo_kb
 from .media.speech import LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
+from .media.stage import Stage
 from .show.orchestrator import EventBus, Orchestrator
 
 log = logging.getLogger("livehost")
@@ -116,7 +117,7 @@ async def cmd_demo(args) -> None:
     sm = make_sessionmaker(s.database_url)
     seed_demo_kb(sm)
     live = MockLive(comment_rate_per_min=args.rate, time_scale=s.time_scale)
-    orch, bus = build(s, sm, live, make_llm(s, args.llm), NullTTS(), NullAvatar(s.time_scale))
+    orch, bus = build(s, sm, live, make_llm(s, args.llm), NullTTS(), Stage(time_scale=s.time_scale))
     bus_printer = asyncio.create_task(_print_events(bus)) if args.verbose else None
     await orch.start("Demo Host AI", cover_image_url="https://example.invalid/cover.jpg")
     print(f"  Dashboard: http://{s.dashboard_host}:{s.dashboard_port}  (Ctrl+C untuk berhenti)\n")
@@ -159,13 +160,16 @@ async def cmd_run(args) -> None:
 
     tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
     avatar = LiveTalkingAvatar(s.livetalking_url, s.livetalking_session) if s.avatar_provider == "livetalking" \
-        else NullAvatar()
+        else Stage() if s.avatar_provider == "builtin" else NullAvatar()
+    if isinstance(tts, NullTTS):
+        log.warning("TTS_PROVIDER belum diisi: live akan berjalan TANPA SUARA. Isi TTS_PROVIDER=piper dan PIPER_MODEL.")
     # Aturan 2: label "AI" hanya ditanam oleh compositor. Tanpa compositor, live sungguhan tidak boleh mulai.
     if not s.compositor_enabled:
         raise SystemExit("COMPOSITOR_ENABLED=1 wajib untuk live: label AI ditanam di video oleh compositor.")
     from .media.compositor import Compositor
 
-    compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
+    compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate,
+                            source=avatar if isinstance(avatar, Stage) else None)
     orch, bus = build(s, sm, client, make_llm(s), tts, avatar, compositor, kb_job)
     # Dashboard selama live sama lengkapnya dengan mode siaga: toko, pesanan, dan push tetap jalan.
     from .market.sync import MarketSync
@@ -197,7 +201,8 @@ async def cmd_serve(args) -> None:
     client = shopee.live_client() if shopee else None
     kb_job = KbSyncJob(sm, s, client)
     market = MarketSync(sm, vault, shopee, tiktok, s.order_sync_interval) if (shopee or tiktok) else None
-    orch, bus = build(s, sm, client, make_llm(s), NullTTS(), NullAvatar(), None, kb_job)
+    orch, bus = build(s, sm, client, make_llm(s), NullTTS(),
+                      NullAvatar() if s.avatar_provider == "livetalking" else Stage(), None, kb_job)
     tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, shopee, market, tiktok))]
     if client:
         tasks.append(asyncio.create_task(kb_job.run_forever()))

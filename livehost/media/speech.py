@@ -2,7 +2,7 @@
 
 Adapter bisa diganti tanpa mengubah otak:
   - TTS   : `PiperTTS` (open source, versi hemat) | `NullTTS` (demo/test)
-  - Avatar: `LiveTalkingAvatar` (open source, GPU) | `NullAvatar` (demo/test)
+  - Avatar: `Stage` (karakter bawaan 2D, tanpa GPU, lihat stage.py) | `LiveTalkingAvatar` (open source, GPU) | `NullAvatar` (demo/test)
 
 Aturan 3: semua audio disintesis saat itu juga; tidak ada cache audio dan
 tidak ada pemutaran rekaman.
@@ -65,7 +65,11 @@ class PiperTTS:
     def __init__(self, binary: str, model: str):
         if not model:
             raise RuntimeError("PIPER_MODEL belum di-set")
-        self.binary, self.model = binary, model
+        self.binary, self.model, self.default_model = binary, model, model
+
+    def use_voice(self, model: str | None) -> None:
+        """Ganti model suara; None berarti kembali ke suara bawaan."""
+        self.model = model or self.default_model
 
     async def synth(self, text: str) -> AudioClip:
         with tempfile.TemporaryDirectory() as d:

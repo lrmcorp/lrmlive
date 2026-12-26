@@ -44,10 +44,11 @@ services:
       TIKTOK_APP_KEY_FILE: /run/secrets/tiktok_app_key
       TIKTOK_APP_SECRET_FILE: /run/secrets/tiktok_app_secret
       TIKTOK_SERVICE_ID_FILE: /run/secrets/tiktok_service_id
+      ELEVENLABS_API_KEY_FILE: /run/secrets/elevenlabs_api_key
       TZ: Asia/Jakarta
     entrypoint: ["/bin/sh", "-c", "export ANTHROPIC_API_KEY=$$(cat $$ANTHROPIC_API_KEY_FILE) && PGPASSWORD=$$(cat /run/secrets/db_password) exec python -m livehost.main \"$$@\"", "--"]
     secrets: [shopee_partner_key, token_enc_key, admin_password_hash, session_secret, anthropic_api_key, db_password,
-              tiktok_app_key, tiktok_app_secret, tiktok_service_id]
+              tiktok_app_key, tiktok_app_secret, tiktok_service_id, elevenlabs_api_key]
     volumes: [appdata:/app/data]
     networks:
       default:
@@ -96,6 +97,7 @@ secrets:
   tiktok_app_key: {file: ./secrets/tiktok_app_key}
   tiktok_app_secret: {file: ./secrets/tiktok_app_secret}
   tiktok_service_id: {file: ./secrets/tiktok_service_id}
+  elevenlabs_api_key: {file: ./secrets/elevenlabs_api_key}
 
 volumes:
   pgdata:

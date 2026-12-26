@@ -31,7 +31,7 @@ jobs:
       - name: Compose file parses
         run: |
           mkdir -p deploy/secrets && touch deploy/.env
-          for f in shopee_partner_key token_enc_key admin_password_hash session_secret anthropic_api_key db_password tiktok_app_key tiktok_app_secret tiktok_service_id; do touch "deploy/secrets/$f"; done
+          for f in shopee_partner_key token_enc_key admin_password_hash session_secret anthropic_api_key db_password tiktok_app_key tiktok_app_secret tiktok_service_id elevenlabs_api_key; do touch "deploy/secrets/$f"; done
           docker network create lnint-edge >/dev/null
           docker compose -f deploy/docker-compose.yml config --quiet
 
@@ -89,6 +89,7 @@ jobs:
           TIKTOK_APP_KEY: ${{ secrets.TIKTOK_APP_KEY }}
           TIKTOK_APP_SECRET: ${{ secrets.TIKTOK_APP_SECRET }}
           TIKTOK_SERVICE_ID: ${{ secrets.TIKTOK_SERVICE_ID }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
           $SSH "$VPS" 'umask 077 && mkdir -p ~/lrmlive/deploy/secrets && chmod 700 ~/lrmlive/deploy/secrets'
           put() {
@@ -105,6 +106,7 @@ jobs:
           put tiktok_app_key      "$TIKTOK_APP_KEY"
           put tiktok_app_secret   "$TIKTOK_APP_SECRET"
           put tiktok_service_id   "$TIKTOK_SERVICE_ID"
+          put elevenlabs_api_key  "$ELEVENLABS_API_KEY"
 
       # Konfigurasi yang bukan rahasia (partner_id, shop_id, redirect URL, dll.) dari GitHub Variables.
       - name: Write deploy/.env

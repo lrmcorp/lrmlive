@@ -31,7 +31,7 @@ open("admin_password_hash", "w").write(f"scrypt${salt.hex()}${dk.hex()}")
 EOF
   echo "dibuat: admin_password_hash (password awal di deploy/secrets/admin_password_initial)"
 fi
-touch shopee_partner_key anthropic_api_key tiktok_app_key tiktok_app_secret tiktok_service_id
+touch shopee_partner_key anthropic_api_key tiktok_app_key tiktok_app_secret tiktok_service_id elevenlabs_api_key
 cd ../..
 [ -f deploy/.env ] || : > deploy/.env
 

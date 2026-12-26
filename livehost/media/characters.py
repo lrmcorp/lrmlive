@@ -41,7 +41,8 @@ class Host:
     personality: str
     speech: str
     phrases: tuple[str, ...]
-    pitch: float  # tinggi suara selama belum ada file suara sendiri
+    pitch: float  # tinggi suara kalau memakai satu model Piper untuk semua host
+    voice: str  # id suara ElevenLabs
     head: tuple[int, int, int]  # x tengah wajah, y mata, lebar wajah
     mouth: tuple[int, int, int, int]  # kotak area mulut di foto
     eyes: tuple[int, int, int, int]  # kotak area mata di foto
@@ -100,15 +101,18 @@ def _photos(cid: str) -> tuple[Image.Image, Image.Image, Image.Image]:
     return tuple(Image.open(HERE / "hosts" / cid / f"{n}.webp").convert("RGBA") for n in ("cut", "mouth", "blink"))
 
 
-@lru_cache(maxsize=64)
-def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: bool, studio: str):
-    """(warna x alpha, 255 - alpha, titik wajah) pada ukuran keluaran, siap ditempel cepat."""
+@lru_cache(maxsize=80)
+def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: int, studio: str):
+    """(gambar dengan warna x alpha, titik wajah) pada ukuran keluaran, siap ditempel cepat."""
     c, (cut, mouths, shut) = CHARACTERS[cid], _photos(cid)
     img = cut.copy()
     if mouth:
         x0, y0, x1, y1 = c.mouth
         img.alpha_composite(mouths.crop(((mouth - 1) * (x1 - x0), 0, mouth * (x1 - x0), y1 - y0)), (x0, y0))
     if blink:
+        if blink == 1:  # kelopak setengah jalan, hanya satu frame
+            shut = shut.copy()
+            shut.putalpha(shut.getchannel("A").point(lambda v: v * 11 // 20))
         img.alpha_composite(shut, c.eyes[:2])
     k = face_w * w / c.head[2]
     img = img.resize((round(W * k), round(H * k)), Image.LANCZOS)
@@ -116,8 +120,9 @@ def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: bool, st
     alpha = a[..., 3:4]
     light = np.array(STUDIOS[studio].get("light", [1, 1, 1]), np.float32)  # warna lampu studio ikut jatuh ke host
     a[..., :3] = np.minimum(a[..., :3] * light, 255).astype(np.uint16)
-    return ((a[..., :3] * alpha // 255).astype(np.uint8), (255 - alpha).astype(np.uint16),
-            (round(c.head[0] * k), round(c.head[1] * k)))
+    a[..., :3] = a[..., :3] * alpha // 255
+    # Warna sudah dikali alpha; mode RGBX supaya Pillow memutar keempat kanal apa adanya.
+    return Image.frombuffer("RGBX", img.size, a.astype(np.uint8).tobytes(), "raw", "RGBX", 0, 1), (c.head[0] * k, c.head[1] * k)
 
 
 @lru_cache(maxsize=4)
@@ -135,12 +140,21 @@ def _studio(sid: str, w: int, h: int) -> tuple[np.ndarray, int]:
     return a.astype(np.uint8), ty
 
 
-def _paste(out: np.ndarray, pre: np.ndarray, inv: np.ndarray, x: int, y: int, bottom: int) -> None:
-    h, w = out.shape[:2]
-    x0, y0, x1, y1 = max(0, x), max(0, y), min(w, x + pre.shape[1]), min(bottom, y + pre.shape[0])
-    if x0 < x1 and y0 < y1:
-        dst, sl = out[y0:y1, x0:x1], np.s_[y0 - y:y1 - y, x0 - x:x1 - x]
-        dst[:] = pre[sl] + (dst * inv[sl] // 255).astype(np.uint8)
+def _paste(out: np.ndarray, img: Image.Image, x: float, y: float, bottom: int, lean: float, tall: float) -> None:
+    """Tempel host. Badan bertumpu di tepi meja: `lean` memiringkan ke samping, `tall` naik turun (napas, anggukan)."""
+    w = out.shape[1]
+    top = max(0, int(y) - 12)
+    pad = int(abs(lean) * (bottom - y)) + 2
+    x0, x1 = max(0, int(x) - pad), min(w, int(x + img.width) + pad + 1)
+    if x0 >= x1 or top >= bottom:
+        return
+    base = bottom - top
+    # titik keluaran (u, v) -> titik foto; baris `base` tidak bergerak
+    a = np.asarray(img.transform((x1 - x0, base), Image.AFFINE,
+                                 (1, lean, x0 - x - lean * base, 0, 1 / tall, bottom - y - base / tall), Image.BILINEAR))
+    dst = out[top:bottom, x0:x1]
+    inv = 255 - a[..., 3:4].astype(np.uint16)
+    dst[:] = np.minimum(a[..., :3] + (dst * inv // 255), 255)
 
 
 def panel_size(w: int, h: int) -> tuple[int, int]:
@@ -155,15 +169,15 @@ def _panel_mask(pw: int, ph: int) -> np.ndarray:
 
 
 def scene(cast, w: int, h: int, moves=(), studio: str = "", panel: np.ndarray | None = None) -> np.ndarray:
-    """Satu frame RGB studio. `moves`: (mulut, kedip, dx, dy) per host. `panel`: gambar demo produk di depan host."""
+    """Satu frame RGB studio. `moves`: (mulut, kedip 0 terbuka 1 setengah 2 tertutup, dx, dy) per host. `panel`: gambar demo produk di depan host."""
     studio = studio if studio in STUDIOS else DEFAULT_STUDIO
     back, ty = _studio(studio, w, h)
     out = back.copy()
     for i, cid in enumerate(cast):
-        mouth, blink, dx, dy = moves[i] if i < len(moves) else (0, False, 0, 0)
+        mouth, blink, dx, dy, lean, tall = (*(moves[i] if i < len(moves) else (0, 0, 0, 0)), 0, 1)[:6]
         fx, fy, fw = _slot(len(cast), i, panel is not None)
-        pre, inv, (hx, hy) = _sprite(cid, w, h, fw, max(0, min(MOUTHS - 1, mouth)), blink, studio)
-        _paste(out, pre, inv, round(fx * w) - hx + dx, round(fy * h) - hy + dy, ty)
+        img, (hx, hy) = _sprite(cid, w, h, fw, max(0, min(MOUTHS - 1, mouth)), blink, studio)
+        _paste(out, img, fx * w - hx + dx, fy * h - hy + dy, ty, lean, tall)
     if panel is not None:
         pw, ph = panel_size(w, h)
         x, y = (w - pw) // 2, round(h * .385)
@@ -179,7 +193,7 @@ def warm(cast, w: int, h: int, studio: str = "") -> None:
     for demo in (False, True):
         for i, cid in enumerate(cast):
             for m in range(MOUTHS):
-                for b in (False, True):
+                for b in (0, 1, 2):
                     _sprite(cid, w, h, _slot(len(cast), i, demo)[2], m, b, studio)
 
 

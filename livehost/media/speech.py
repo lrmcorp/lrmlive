@@ -1,7 +1,7 @@
 """Suara (TTS) dan avatar.
 
 Adapter bisa diganti tanpa mengubah otak:
-  - TTS   : `PiperTTS` (open source, versi hemat) | `NullTTS` (demo/test)
+  - TTS   : `ElevenLabsTTS` (suara alami per host, berbayar) | `PiperTTS` (open source, versi hemat) | `NullTTS` (demo/test)
   - Avatar: `Stage` (host di studio, tanpa GPU, lihat stage.py) | `LiveTalkingAvatar` (open source, GPU) | `NullAvatar` (demo/test)
 
 Aturan 3: semua audio disintesis saat itu juga; tidak ada cache audio dan
@@ -101,6 +101,53 @@ class PiperTTS:
                 raise RuntimeError(f"piper gagal: {err.decode(errors='ignore')[:300]}")
             data = out.read_bytes()
         return AudioClip(data, wav_duration(data))
+
+
+class ElevenLabsTTS:
+    """Suara alami ElevenLabs, satu suara tetap per host (`voice` di host.json).
+
+    Kalau layanan menolak atau tidak menjawab (kredit habis, jaringan putus), kalimat itu diucapkan `backup`
+    supaya live tidak bisu; tanpa backup, kesalahannya diteruskan ke dashboard.
+    """
+
+    RATE = 22050
+
+    def __init__(self, key: str, model: str, default_voice: str, backup=None, transport=None):
+        if not key:
+            raise RuntimeError("elevenlabs_api_key belum diisi")
+        self.model, self.voice, self.default_voice, self.backup = model, default_voice, default_voice, backup
+        self._http = httpx.AsyncClient(base_url="https://api.elevenlabs.io", headers={"xi-api-key": key},
+                                       timeout=httpx.Timeout(15, connect=5), transport=transport)
+
+    def host_voice(self, host) -> str:
+        return getattr(host, "voice", "") or self.default_voice
+
+    def use_voice(self, voice: str | None) -> None:
+        self.voice = voice or self.default_voice
+
+    async def synth(self, text: str) -> AudioClip:
+        try:
+            r = await self._http.post(
+                f"/v1/text-to-speech/{self.voice}", params={"output_format": f"pcm_{self.RATE}"},
+                json={"text": text, "model_id": self.model, "language_code": "id",
+                      "voice_settings": {"stability": .45, "similarity_boost": .8, "style": 0, "use_speaker_boost": True}})
+            if r.status_code != 200 or len(r.content) < 200:
+                raise RuntimeError(f"ElevenLabs menolak (HTTP {r.status_code}): {r.text[:200] if r.status_code != 200 else 'suara kosong'}")
+        except (httpx.HTTPError, RuntimeError) as e:
+            if self.backup is None:
+                raise RuntimeError(f"Suara ElevenLabs gagal: {str(e) or type(e).__name__}") from e
+            log.warning("Suara cadangan dipakai: %s", str(e) or type(e).__name__)
+            return await self.backup.synth(text)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.RATE)
+            w.writeframes(r.content[:len(r.content) // 2 * 2])
+        return AudioClip(buf.getvalue(), wav_duration(buf.getvalue()))
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
 
 
 class NullAvatar:

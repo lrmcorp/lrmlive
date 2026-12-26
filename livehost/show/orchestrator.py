@@ -232,14 +232,23 @@ class Orchestrator:
         p = self.s.data_dir / "voices" / f"{cid}.onnx"
         return p if p.exists() else None
 
+    def own_voice(self, cid: str) -> bool:
+        return hasattr(self.speaker.tts, "host_voice") or self.voice_file(cid) is not None
+
+    def _voice(self, host) -> tuple[str | None, float]:
+        """(suara, tinggi suara) host: suara sendiri kalau ada, kalau tidak suara bawaan dengan tinggi berbeda."""
+        if hasattr(self.speaker.tts, "host_voice"):
+            return self.speaker.tts.host_voice(host), 1.0
+        v = self.voice_file(host.id)
+        return (str(v), 1.0) if v else (None, getattr(host, "pitch", 1.0))
+
     def _apply_cast(self, ids) -> None:
         self.cast = list(ids)
         hosts = [CHARACTERS[c] for c in ids]
         self.stage.set_cast(ids, self.plan.studio)
         self.replies.system, self.script.system = (x + persona(hosts) for x in self._style_base)
         for c in hosts:
-            v = self.voice_file(c.id)
-            self.speaker.voices[c.id] = (str(v), 1.0) if v else (None, c.pitch)
+            self.speaker.voices[c.id] = self._voice(c)
 
     def set_cast(self, plan: CastPlan) -> None:
         """Atur host dan studio. Berlaku langsung, juga saat live, dan diingat setelah restart."""
@@ -272,8 +281,7 @@ class Orchestrator:
         # Host bawaan yang dibuat ulang di mesin GPU tetap memakai detail karakter lengkap dari aplikasi.
         c = CHARACTERS.get(host["id"]) or SimpleNamespace(**host)
         self.replies.system, self.script.system = (x + persona([c]) for x in self._style_base)
-        v = self.voice_file(host["id"])
-        self.speaker.voices[None] = (str(v) if v else None, 1.0)
+        self.speaker.voices[None] = (self._voice(c)[0], 1.0)
 
     async def set_host(self, cid: str) -> None:
         """Pilih host realistis. LiveTalking harus dinyalakan ulang untuk ini, jadi tidak bisa di tengah live."""

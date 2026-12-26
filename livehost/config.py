@@ -80,7 +80,8 @@ class Settings:
     llm_reply_effort: str = field(default_factory=lambda: _env("LLM_REPLY_EFFORT", "low"))
     llm_script_effort: str = field(default_factory=lambda: _env("LLM_SCRIPT_EFFORT", "medium"))
 
-    tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "null"))  # piper | null
+    tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "null"))  # elevenlabs | piper | null
+    elevenlabs_model: str = field(default_factory=lambda: _env("ELEVENLABS_MODEL", "eleven_flash_v2_5"))
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
     piper_model: str = field(default_factory=lambda: _env("PIPER_MODEL", "") or "")
     avatar_provider: str = field(default_factory=lambda: _env("AVATAR_PROVIDER", "builtin"))  # builtin | livetalking | null
@@ -111,6 +112,10 @@ class Settings:
     @property
     def shopee_partner_key(self) -> str | None:
         return secret("SHOPEE_PARTNER_KEY")
+
+    @property
+    def elevenlabs_api_key(self) -> str | None:
+        return secret("ELEVENLABS_API_KEY")
 
     @property
     def tiktok_app_secret(self) -> str | None:

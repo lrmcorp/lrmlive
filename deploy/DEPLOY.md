@@ -204,10 +204,14 @@ gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
   langkah itu diulang. Berkasnya di `data/demo`.
 - **Lihat layar:** menu **Pantau live**, kartu **Layar live**. Selama live, gambarnya diambil dari frame yang dikirim ke
   Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio (tanda **Pratinjau**).
-- **Suara:** perlu `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari model itu. Model Indonesia
+- **Suara alami (disarankan):** `TTS_PROVIDER=elevenlabs` di `deploy/.env` dan kunci API di `deploy/secrets/elevenlabs_api_key`.
+  Tiap host punya suara tetap (`voice` di `host.json`). Tambahkan dulu kedelapan suara itu ke **My Voices** di ElevenLabs
+  supaya bisa dipakai lewat API. Pakai paket berbayar (hak pakai komersial) dan cek kredit: sekitar 30.000 huruf, atau 15.000 kredit
+  dengan model `eleven_flash_v2_5`, per jam live kalau host bicara 60% waktu. Kalau kredit habis di tengah live, kalimat
+  diucapkan Piper kalau terpasang; tanpa Piper, live berhenti bersuara dan kesalahannya muncul di dashboard.
+- **Suara gratis:** `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari satu model. Model Indonesia
   yang tersedia (`id_ID-news_tts-medium`) dilatih dari data non-komersial (CC BY-NC-SA 4.0): cukup untuk uji, jangan
-  dipakai berjualan tanpa izin. Untuk suara sendiri per host, taruh model Piper di `data/voices/<id>.onnx` beserta
-  `<id>.onnx.json` (id: vania, laras, jessica, citra, felicia, nadia, clarissa, yola).
+  dipakai berjualan tanpa izin. Model Piper sendiri per host: `data/voices/<id>.onnx` beserta `<id>.onnx.json`.
 - **Siaran ke TikTok:** belum ada. Aplikasi ini menyiarkan live ke Shopee; dari TikTok baru pesanan yang disinkronkan.
 
 Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,

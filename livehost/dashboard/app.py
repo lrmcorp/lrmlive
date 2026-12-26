@@ -517,8 +517,8 @@ def create_app(ctx: Ctx) -> FastAPI:
         t = time.monotonic()
         turn, moves = int(t / 3) % len(cast), []
         for i in range(len(cast)):
-            blink, dx, dy = pose(t + i * 5.3)
-            moves.append((talk_pattern(t % 3) if i == turn and t % 3 < 2.4 else 0, blink, dx // 2, dy // 2))
+            talks = i == turn and t % 3 < 2.4
+            moves.append((talk_pattern(t % 3) if talks else 0, *pose(t + i * 5.3, .5 if talks else 0)))
         return jpeg(compose_frame(ch.scene(cast, 360, 640, moves, studio, panel)), 360)
 
     def frame_now(cast: str | None, studio: str) -> tuple[bytes, str]:
@@ -550,7 +550,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         if gpu():
             res = {"kind": "nyata", "selected": o.host["id"] if o.host else None, "available": True, "items": []}
             try:
-                res["items"] = [{**h, **profile(h["id"]), "own_voice": bool(o.voice_file(h["id"]))} for h in (await gpu().hosts())["hosts"]]
+                res["items"] = [{**h, **profile(h["id"]), "own_voice": o.own_voice(h["id"])} for h in (await gpu().hosts())["hosts"]]
             except AvatarError as e:
                 res |= {"available": False, "error": str(e)}
             return res
@@ -558,7 +558,7 @@ def create_app(ctx: Ctx) -> FastAPI:
                 "plan": {"auto": o.plan.auto, "size": o.plan.size, "ids": o.plan.ids, "studio": o.plan.studio} if st else None,
                 "studios": [{"id": k, "name": v["name"]} for k, v in ch.STUDIOS.items()],
                 "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look, **profile(c.id),
-                           "own_voice": bool(o and o.voice_file(c.id))} for c in ch.CHARACTERS.values()]}
+                           "own_voice": bool(o and o.own_voice(c.id))} for c in ch.CHARACTERS.values()]}
 
     @app.get("/api/characters/{cid}.jpg", dependencies=[Depends(auth)])
     async def character_photo(cid: str):

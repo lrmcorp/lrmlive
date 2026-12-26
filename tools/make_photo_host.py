@@ -2,10 +2,11 @@
 
 Jalankan di folder LiveTalking yang modelnya sudah diunduh (deploy/livetalking/download_models.py), CPU cukup:
 
-  python /path/lrmlive/tools/make_photo_host.py foto.png vania --matte BiRefNet.onnx --voice contoh.wav \
+  python /path/lrmlive/tools/make_photo_host.py foto.png vania --closed foto-tutup.png --matte BiRefNet.onnx --voice contoh.wav \
     --landmarks face_landmarker.task
 
 --landmarks  model titik wajah MediaPipe (Apache-2.0, pip install mediapipe; storage.googleapis.com/mediapipe-models)
+--closed foto yang sama persis dengan mata tertutup (area kelopak digambar ulang dengan model gambar, bukan ditarik)
 --matte  model pemisah latar BiRefNet (MIT, huggingface.co/onnx-community/BiRefNet-ONNX, onnx/model.onnx)
 --voice  WAV orang bicara beberapa detik; hanya untuk memunculkan bentuk mulut, suaranya tidak disimpan
 
@@ -79,6 +80,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("photo", type=Path)
     p.add_argument("id")
+    p.add_argument("--closed", type=Path, required=True)
     p.add_argument("--matte", required=True)
     p.add_argument("--voice", required=True)
     p.add_argument("--landmarks", required=True)
@@ -96,11 +98,13 @@ def main() -> None:
     from avatars.musetalk.utils.utils import load_all_model
     from avatars.musetalk.whisper.audio2feature import Audio2Feature
 
-    img = cv2.imread(str(a.photo))
-    k = max(W / img.shape[1], H / img.shape[0])
-    img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
-    y0, x0 = (img.shape[0] - H) // 2, (img.shape[1] - W) // 2
-    img = img[y0:y0 + H, x0:x0 + W]
+    def crop(im):
+        k = max(W / im.shape[1], H / im.shape[0])
+        im = cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+        y0, x0 = (im.shape[0] - H) // 2, (im.shape[1] - W) // 2
+        return im[y0:y0 + H, x0:x0 + W]
+
+    img = crop(cv2.imread(str(a.photo)))
 
     finder = vision.FaceLandmarker.create_from_options(
         vision.FaceLandmarkerOptions(base_options=BaseOptions(model_asset_path=a.landmarks), num_faces=1))
@@ -180,29 +184,17 @@ def main() -> None:
     ref = img[m0[1]:m0[3], m0[0]:m0[2]]
     sheet = np.hstack([np.dstack([sharpen(frames[i][m0[1]:m0[3], m0[0]:m0[2]], ref), (soft * 255).astype(np.uint8)]) for i in pick])
 
-    # Kedip: kulit kelopak atas ditarik turun menutupi mata
-    both = lm[[i for eye in EYES for arc in eye for i in arc]]
-    e0 = [int(both[:, 0].min() - face_w * .10), int(both[:, 1].min() - face_w * .15),
-          int(both[:, 0].max() + face_w * .10), int(both[:, 1].max() + face_w * .10)]
-    shut, ea = img.copy(), np.zeros((H, W), np.float32)
+    # Kedip: area kelopak dari foto kedua dengan mata tertutup
+    shut = crop(cv2.imread(str(a.closed)))
+    ea = np.zeros((H, W), np.uint8)
     for upper, lower in EYES:
-        eu, el = lm[upper], lm[lower]
-        cx, ex = (eu[0][0] + eu[-1][0]) / 2, abs(eu[-1][0] - eu[0][0]) / 2 * 1.22
-        up = np.polyfit(eu[:, 0] - cx, eu[:, 1], 2)
-        lo = np.polyfit(el[:, 0] - cx, el[:, 1], 2)
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        u = xx - cx
-        yu, yl = np.polyval(up, u) - face_w * .012, np.polyval(lo, u) + face_w * .004
-        lid = face_w * .055  # tinggi kelopak atas yang diregangkan
-        s = np.clip((yy - (yu - lid)) / np.maximum(yl - yu + lid, 1), 0, 1)
-        srcy = np.where((yy > yu - lid) & (yy < yl), yu - lid + s * lid * .98, yy).astype(np.float32)
-        w = cv2.remap(img, xx, srcy, cv2.INTER_CUBIC)
-        dark = np.exp(-((yy - yl) / (face_w * .008)) ** 2) * (np.abs(u) < ex * .92)  # garis bulu mata
-        w = (w * (1 - .62 * dark[..., None])).astype(np.uint8)
-        am = np.clip((1 - np.abs(u) / ex) / .18, 0, 1) * np.clip((yy - (yu - lid)) / 5, 0, 1) * np.clip((yl + face_w * .022 - yy) / 4, 0, 1)
-        shut = (w * am[..., None] + shut * (1 - am[..., None])).astype(np.uint8)
-        ea = np.maximum(ea, am)
-    blink = np.dstack([shut, (ea * 255).astype(np.uint8)])[e0[1]:e0[3], e0[0]:e0[2]]
+        eye = lm[upper + lower]
+        c = eye.mean(0)
+        cv2.ellipse(ea, (int(c[0]), int(c[1] - face_w * .01)), (int(np.ptp(eye[:, 0]) * .85), int(face_w * .115)), 0, 0, 360, 255, -1)
+    ea = cv2.GaussianBlur(ea, (0, 0), face_w * .012)
+    yy, xx = np.nonzero(ea)
+    e0 = [int(xx.min()), int(yy.min()), int(xx.max()) + 1, int(yy.max()) + 1]
+    blink = np.dstack([shut, ea])[e0[1]:e0[3], e0[0]:e0[2]]
 
     from PIL import Image
 
@@ -212,7 +204,7 @@ def main() -> None:
     save(np.dstack([fg, (alpha * 255).round().astype(np.uint8)]), "cut.webp", 93)
     save(sheet, "mouth.webp", 93)
     save(blink, "blink.webp", 93)
-    info |= {"head": [int((lm[JAW[0]][0] + lm[JAW[1]][0]) / 2), int(both[:, 1].mean()), int(face_w)], "mouth": m0, "eyes": e0}
+    info |= {"head": [int((lm[JAW[0]][0] + lm[JAW[1]][0]) / 2), int(lm[[i for eye in EYES for arc in eye for i in arc]][:, 1].mean()), int(face_w)], "mouth": m0, "eyes": e0}
     (dst / "host.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(a.id, info["head"], "bukaan mulut", gap[pick].round(3), flush=True)
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import shutil
 import subprocess
 import time
@@ -19,7 +20,7 @@ from livehost.main import build
 from livehost.media import characters as ch
 from livehost.media.compositor import Compositor
 from livehost.media.speech import AudioClip, NullAvatar, NullTTS, repitch, wav_duration
-from livehost.media.stage import RATE, Stage, decode_wav, mouth_track
+from livehost.media.stage import RATE, Stage, decode_wav, mouth_track, pose
 from livehost.shopee.mock import MockLive
 from livehost.show.orchestrator import CastPlan, RuleViolation, claim_hosts
 
@@ -57,16 +58,16 @@ def test_eight_women_fully_described_and_moving():
     assert {c.group for c in ch.CHARACTERS.values()} == {"Chindo", "Non-Chindo"}
     for cid, c in ch.CHARACTERS.items():
         assert all((c.look, c.face, c.hair, c.outfit, c.personality, c.speech)) and len(c.phrases) >= 3, cid
-        shut, wide, blink = (ch.scene([cid], 180, 320, [m]) for m in ((0, False, 0, 0), (4, False, 0, 0), (0, True, 0, 0)))
+        shut, wide, blink = (ch.scene([cid], 180, 320, [m]) for m in ((0, 0, 0, 0), (4, 0, 0, 0), (0, 2, 0, 0)))
         assert shut.shape == (320, 180, 3) and (shut != wide).any() and (shut != blink).any(), cid
-    assert ch.scene(["vania"], 180, 320, [(0, False, -2, 3)]).shape == (320, 180, 3)
+    assert ch.scene(["vania"], 180, 320, [(0, 0, -2, 3)]).shape == (320, 180, 3)
 
 
 def test_two_hosts_side_by_side_only_speaker_moves():
     st = Stage(["vania", "laras"])
     w, h = 180, 320
     quiet = ch.scene(st.cast, w, h)
-    talk = ch.scene(st.cast, w, h, [(0, False, 0, 0), (4, False, 0, 0)])
+    talk = ch.scene(st.cast, w, h, [(0, 0, 0, 0), (4, 0, 0, 0)])
     diff = (quiet != talk).any(axis=(0, 2))
     assert diff[w // 2:].any() and not diff[: w // 2].any()  # hanya host kanan
     panel = np.full((*ch.panel_size(w, h)[::-1], 3), (0, 0, 255), np.uint8)
@@ -344,3 +345,43 @@ def test_character_video_has_picture_and_voice(tmp_path):
                           "rgb24", "-"], capture_output=True, check=True).stdout
     r, g, _ = np.frombuffer(img, np.uint8).reshape(640, 360, 3)[24, 30].astype(int)
     assert r > 120 and g < 110
+
+
+def test_natural_voice_per_host_with_backup(settings, sm):
+    import httpx
+
+    from livehost.media.speech import ElevenLabsTTS
+
+    calls = []
+
+    def reply(req):
+        calls.append((req.url.path, json.loads(req.content)["text"], req.headers["xi-api-key"]))
+        return httpx.Response(200, content=b"\0\1" * 22050) if len(calls) < 3 else httpx.Response(401, json={"detail": "quota_exceeded"})
+
+    async def go():
+        tts = ElevenLabsTTS("k", "eleven_flash_v2_5", "bawaan", NullTTS(), httpx.MockTransport(reply))
+        orch, _ = make(settings, sm)
+        orch.speaker.tts = tts
+        orch.set_cast(CastPlan(auto=False, size=2, ids=["vania", "laras"]))
+        assert orch.own_voice("vania")
+        for who in ("vania", "laras"):
+            await orch.speaker.say("halo kak", who)
+        assert (await tts.synth("kredit habis")).duration > 0  # suara cadangan, live tidak bisu
+        tts.backup = None
+        with pytest.raises(RuntimeError, match="ElevenLabs"):
+            await tts.synth("kredit habis")
+        await tts.aclose()
+
+    asyncio.run(go())
+    assert [c[0].rsplit("/", 1)[-1] for c in calls[:2]] == [ch.CHARACTERS["vania"].voice, ch.CHARACTERS["laras"].voice]
+    assert calls[0][2] == "k" and len({c.voice for c in ch.CHARACTERS.values()}) == 8
+
+
+def test_body_moves_smoothly_and_stays_on_table():
+    w, h = 360, 640
+    a, b = (ch.scene(["vania"], w, h, [(0, 0, 0, 0, lean, tall)]).astype(int) for lean, tall in ((0, 1), (.02, .995)))
+    diff = np.abs(a - b).max(2)
+    ty = round(ch.TABLE_Y * h)
+    assert diff[:ty // 2].max() > 40 and diff[ty:].max() == 0
+    poses = [pose(t / 25, .6) for t in range(500)]
+    assert max(abs(p[3] - q[3]) for p, q in zip(poses, poses[1:])) < .004

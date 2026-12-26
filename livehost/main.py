@@ -30,7 +30,7 @@ from .config import Settings, load_settings
 from .db import make_sessionmaker
 from .kb.store import KnowledgeBase
 from .kb.sync import KbSyncJob, seed_demo_kb
-from .media.speech import LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
+from .media.speech import ElevenLabsTTS, LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
 from .media.stage import Stage
 from .show.orchestrator import EventBus, Orchestrator
 
@@ -152,6 +152,17 @@ async def _print_events(bus) -> None:
             print(f"[{ev['type']:<10}] {who:<12} {ev.get('text', '')}")
 
 
+def make_tts(s: Settings):
+    if s.tts_provider == "elevenlabs":
+        from .media.characters import CHARACTERS, DEFAULT
+
+        if not s.elevenlabs_api_key:
+            raise SystemExit("TTS_PROVIDER=elevenlabs, tetapi deploy/secrets/elevenlabs_api_key kosong.")
+        backup = PiperTTS(s.piper_bin, s.piper_model) if s.piper_model and Path(s.piper_model).exists() else None
+        return ElevenLabsTTS(s.elevenlabs_api_key, s.elevenlabs_model, CHARACTERS[DEFAULT].voice, backup)
+    return PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
+
+
 async def cmd_run(args) -> None:
     s = load_settings()
     if s.is_test_live:
@@ -164,10 +175,10 @@ async def cmd_run(args) -> None:
     if kb_job.last_error:
         raise SystemExit(f"Sinkron KB gagal, live tidak dimulai: {kb_job.last_error}")
 
-    tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
+    tts = make_tts(s)
     avatar = make_avatar(s)
     if isinstance(tts, NullTTS):
-        log.warning("TTS_PROVIDER belum diisi: live akan berjalan TANPA SUARA. Isi TTS_PROVIDER=piper dan PIPER_MODEL.")
+        log.warning("TTS_PROVIDER belum diisi: live akan berjalan TANPA SUARA. Isi TTS_PROVIDER=elevenlabs atau piper (deploy/DEPLOY.md bagian 5).")
     # Aturan 2: label "AI" hanya ditanam oleh compositor. Tanpa compositor, live sungguhan tidak boleh mulai.
     if not s.compositor_enabled:
         raise SystemExit("COMPOSITOR_ENABLED=1 wajib untuk live: label AI ditanam di video oleh compositor.")

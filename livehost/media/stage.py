@@ -63,10 +63,17 @@ def talk_pattern(t: float) -> int:
     return 0 if math.sin(t * 2.1) < -.93 else int(max(0, min(4, round(1.9 + v * 2.3))))
 
 
-def pose(t: float) -> tuple[bool, int, int]:
-    """Kedip dan gerak napas pada waktu t."""
-    blink = (t % 4.3) < .14 or (t % 11.7) < .14
-    return blink, round(2 * math.sin(t * .7)), 4 + round(3 * math.sin(t * 1.6))
+def pose(t: float, energy: float = 0) -> tuple[int, float, float, float, float]:
+    """(kedip, dx, dy, condong, tinggi) pada waktu t. `energy` 0..1: keras suara saat ini; kepala ikut bergerak.
+
+    Beberapa ayunan dengan irama berbeda dijumlahkan supaya geraknya tidak terasa berulang.
+    """
+    b = min(t % 4.3, t % 11.7)  # menutup, tertutup, lalu membuka: sekitar seperlima detik
+    blink = 1 if b < .04 or .12 <= b < .20 else 2 if b < .12 else 0
+    sway = math.sin(t * .47) * .5 + math.sin(t * .29 + 1) * .5
+    lean = .016 * sway + energy * (.010 * math.sin(t * 2.3) + .006 * math.sin(t * 3.7 + 2))
+    tall = 1 + .0022 * math.sin(t * 1.45) - energy * .007 * (.5 + .5 * math.sin(t * 4.1 + math.sin(t * .9)))
+    return blink, 3 * math.sin(t * .23), 0., lean, tall
 
 
 @dataclass
@@ -140,13 +147,29 @@ class Stage:
         i = int(t / STEP)
         return s.track[i] if i < len(s.track) else 0
 
+    def energy(self, now: float) -> float:
+        """Keras suara rata-rata di sekitar saat ini (0..1), dilembutkan supaya gerak kepala tidak tersentak."""
+        s = self._say
+        if s is None:
+            return 0
+        t = now - s.start
+        edge = max(0., min(1., t / .4, (s.duration - t) / .4))
+        if not s.track:
+            return .6 * edge
+        i = int(t / STEP)
+        near = s.track[max(0, i - 8):i + 9]
+        return edge * min(1., sum(near) / max(1, len(near)) / 2.5)
+
     def image(self, w: int, h: int, panel: np.ndarray | None = None) -> np.ndarray:
         now, cast, say, k = time.monotonic(), self.cast, self._say, w / ch.W
         moves = []
         for i, cid in enumerate(cast):
-            blink, dx, dy = pose(now + i * 5.3)  # dua host tidak berkedip dan bernapas bersamaan
             talks = say is not None and (say.who == cid or say.who not in cast and i == 0)
-            moves.append((self.mouth(now) if talks else 0, blink, round(dx * k), round(dy * k)))
+            # dua host tidak berkedip dan bernapas bersamaan
+            blink, dx, dy, lean, tall = pose(now + i * 5.3, self.energy(now) if talks else 0)
+            if say is not None and not talks and len(cast) == 2:
+                lean += .012 if i == 0 else -.012  # yang mendengarkan sedikit condong ke rekannya
+            moves.append((self.mouth(now) if talks else 0, blink, dx * k, dy * k, lean, tall))
         return ch.scene(cast, w, h, moves, self.studio, panel)
 
     def pcm(self, n: int) -> bytes:

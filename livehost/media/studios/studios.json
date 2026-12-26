@@ -1,0 +1,4 @@
+{
+  "blush": {"name": "Merah muda hangat", "table": 0.7426, "light": [1.0, 0.97, 0.93]},
+  "sage": {"name": "Hijau dan kayu", "table": 0.75, "light": [1.0, 0.98, 0.93]}
+}

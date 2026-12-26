@@ -143,6 +143,9 @@ class FakeLLM:
             i, t = self.rng.choice(promos)
             lines.append({"text": f"{self.rng.choice(openers)} jangan lupa pakai {t.split(' - ', 1)[-1]}",
                           "fact_ids": [i]})
+        elif kind == "demo":
+            step = next((t for i, t in facts if i == "demo:langkah"), "").split(": ", 1)[-1]
+            lines.append({"text": f"{self.rng.choice(openers)} lihat di layar, {step}", "fact_ids": ["demo:langkah"]})
         elif kind == "cta":
             lines.append({"text": f"{self.rng.choice(openers)} langsung klik keranjang kuning ya, "
                                   f"checkout sekarang mumpung lagi live!", "fact_ids": []})

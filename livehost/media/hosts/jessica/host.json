@@ -1,0 +1,36 @@
+{
+  "order": 3,
+  "name": "Jessica",
+  "gender": "perempuan",
+  "origin": "Medan",
+  "group": "Chindo",
+  "look": "Rambut hitam dikuncir tinggi berponi tipis dan blus biru tua",
+  "face": "Kulit terang, wajah berbentuk hati, mata menyipit saat tersenyum, lesung pipi di satu sisi.",
+  "hair": "Hitam lurus, dikuncir tinggi, berponi tipis, tanpa hijab.",
+  "outfit": "Blus biru tua berkerah tinggi dan anting mutiara kecil.",
+  "personality": "Ceria, gesit, dan suka bercanda sopan. Membuat suasana live ramai.",
+  "speech": "Semangat dan lincah, banyak menyapa penonton, tetap jelas saat menyebut detail barang.",
+  "phrases": [
+    "Hai hai Kak, selamat datang!",
+    "Nah, ini dia nih, Kak.",
+    "Gas checkout, Kak!"
+  ],
+  "pitch": 1.06,
+  "head": [
+    360,
+    440,
+    300
+  ],
+  "mouth": [
+    260,
+    560,
+    460,
+    680
+  ],
+  "eyes": [
+    220,
+    390,
+    500,
+    480
+  ]
+}

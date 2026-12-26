@@ -20,7 +20,7 @@ python -m livehost.main demo -v          # simulasi live + dashboard di http://1
 pytest                                   # 37 test, termasuk aturan wajib
 ```
 
-Mode demo memakai Shopee tiruan, LLM tiruan berbasis aturan, karakter bawaan yang bergerak, dan tanpa suara.
+Mode demo memakai Shopee tiruan, LLM tiruan berbasis aturan, host studio yang bergerak, dan tanpa suara.
 Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm claude` memakai Claude sungguhan (butuh `ANTHROPIC_API_KEY`).
 
 ### Struktur
@@ -34,7 +34,7 @@ Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm cla
 | `livehost/show/orchestrator.py` | Rotasi produk, klip demo, sapaan, CTA, voucher, prioritas, potong naskah untuk jawaban, stop darurat | Komponen 4 |
 | `livehost/media/compositor.py` | Avatar + klip + banner + label AI konstan di setiap frame -> RTMP | Aturan 2 & 3 |
 | `livehost/media/speech.py` | Adapter TTS (Piper) dan avatar (LiveTalking) | Pendukung |
-| `livehost/media/characters.py`, `stage.py` | 6 karakter Indonesia bawaan (ilustrasi 2D, tanpa GPU), gerak mulut dari suara | Aturan 3 & 4 |
+| `livehost/media/characters.py`, `stage.py` | 8 host wanita realistis buatan AI di studio, sendirian atau berdua, tanpa GPU, gerak mulut dari suara | Aturan 3, 4 & 5 |
 | `livehost/shopee/` | Klien Open Platform v2 (tanda tangan HMAC, token terenkripsi, endpoint livestream) + tiruan | Pendukung |
 | `livehost/dashboard/` | Pantau, komentar tak terjawab, ambil alih, stop darurat, log ucapan + fakta, laporan | Komponen 5 |
 | `livehost/reports.py` | GMV per jam, konversi, tonton, komentar terjawab, latensi; AI vs manusia | Komponen 6 |
@@ -47,7 +47,7 @@ Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm cla
 1. Hanya dari basis pengetahuan: fakta ber-id + validator di luar LLM; gagal -> "aku cek ke admin dulu" dan masuk dashboard.
 2. Label AI: konstanta di `compositor.py`, tidak ada pengaturan untuk mematikannya (`tests/test_label.py`).
 3. Real time: audio disintesis tiap ucapan, tanpa cache; avatar putus -> berhenti, tidak memutar rekaman.
-4. Satu avatar satu toko: tabel `avatar_binding` unik dua arah, dicek saat sesi dibuat dan saat pemilik mengganti karakter.
+4. Satu host hanya untuk satu toko: tabel `host_shop`, dicek saat live dimulai dan saat pemilik memilih host. Satu toko boleh punya banyak host supaya tiap live berganti. Host mesin GPU memakai `avatar_binding` (unik dua arah).
 5. Wajah & suara: dipakai aset sintetis (bukan orang nyata); simpan lisensi eksklusifnya.
 6. Sesi Shopee selalu `is_test` kecuali `ALLOW_MAIN_SHOP=true` dan nomor izin diisi.
 7. Rahasia dari env/file (`*_FILE`), token toko terenkripsi, `.gitignore` + gitleaks.

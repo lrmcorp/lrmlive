@@ -1,0 +1,36 @@
+{
+  "order": 2,
+  "name": "Laras",
+  "gender": "perempuan",
+  "origin": "Yogyakarta",
+  "group": "Non-Chindo",
+  "look": "Hijab merah muda dan blus krem",
+  "face": "Kulit sawo matang hangat, mata besar cokelat tua, wajah oval lembut.",
+  "hair": "Tertutup hijab merah muda.",
+  "outfit": "Blus krem.",
+  "personality": "Lembut, sopan, dan tulus. Penonton merasa dilayani seperti tamu di rumah.",
+  "speech": "Tutur kata halus dan ramah, tidak terburu-buru. Sesekali memakai \"monggo\" yang mudah dipahami.",
+  "phrases": [
+    "Monggo Kak, dilihat dulu.",
+    "Matur nuwun sudah mampir, Kak.",
+    "Pelan-pelan saja pilihnya, Kak."
+  ],
+  "pitch": 0.965,
+  "head": [
+    375,
+    463,
+    448
+  ],
+  "mouth": [
+    214,
+    585,
+    663,
+    962
+  ],
+  "eyes": [
+    223,
+    369,
+    621,
+    527
+  ]
+}

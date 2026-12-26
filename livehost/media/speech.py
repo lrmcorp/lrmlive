@@ -2,7 +2,7 @@
 
 Adapter bisa diganti tanpa mengubah otak:
   - TTS   : `PiperTTS` (open source, versi hemat) | `NullTTS` (demo/test)
-  - Avatar: `Stage` (karakter bawaan 2D, tanpa GPU, lihat stage.py) | `LiveTalkingAvatar` (open source, GPU) | `NullAvatar` (demo/test)
+  - Avatar: `Stage` (host di studio, tanpa GPU, lihat stage.py) | `LiveTalkingAvatar` (open source, GPU) | `NullAvatar` (demo/test)
 
 Aturan 3: semua audio disintesis saat itu juga; tidak ada cache audio dan
 tidak ada pemutaran rekaman.
@@ -48,6 +48,19 @@ def silent_wav(seconds: float, rate: int = 16000) -> bytes:
 def wav_duration(data: bytes) -> float:
     with wave.open(io.BytesIO(data), "rb") as w:
         return w.getnframes() / float(w.getframerate())
+
+
+def repitch(clip: AudioClip, factor: float) -> AudioClip:
+    """Tinggi suara lain dari model yang sama: diputar sedikit lebih cepat atau lambat."""
+    if abs(factor - 1) < .005:
+        return clip
+    with wave.open(io.BytesIO(clip.wav), "rb") as r:
+        params, frames = r.getparams(), r.readframes(r.getnframes())
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setparams(params._replace(framerate=round(params.framerate * factor)))
+        w.writeframes(frames)
+    return AudioClip(buf.getvalue(), clip.duration / factor)
 
 
 class NullTTS:
@@ -185,12 +198,18 @@ class Speaker:
         self.tts, self.avatar = tts, avatar
         self._lock = asyncio.Lock()
         self.last_tts_ms = 0
+        self.voices: dict[str, tuple[str | None, float]] = {}  # host -> (file suara, tinggi suara)
 
-    async def say(self, text: str) -> float:
+    async def say(self, text: str, who: str | None = None) -> float:
         async with self._lock:
+            voice, pitch = self.voices.get(who, (None, 1.0))
+            if hasattr(self.tts, "use_voice"):
+                self.tts.use_voice(voice)
             t0 = time.monotonic()
-            clip = await self.tts.synth(speakable(text))
+            clip = repitch(await self.tts.synth(speakable(text)), pitch)
             self.last_tts_ms = int((time.monotonic() - t0) * 1000)
+            if hasattr(self.avatar, "who"):
+                self.avatar.who = who
             await self.avatar.speak(clip)
             return clip.duration
 

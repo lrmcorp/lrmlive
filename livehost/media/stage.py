@@ -1,4 +1,4 @@
-"""Panggung karakter bawaan: avatar 2D yang bicara, dirender saat itu juga tanpa GPU.
+"""Panggung: satu atau dua host yang bicara di studio, dirender saat itu juga tanpa GPU.
 
 Dipakai di tiga tempat dengan gambar yang sama:
   - live: compositor mengambil frame dan suara dari sini lalu mengirimnya ke Shopee,
@@ -74,33 +74,32 @@ class _Speech:
     start: float
     duration: float
     track: list[int]
+    who: str | None = None
 
 
 class Stage:
     """Avatar bawaan. Antarmukanya sama dengan avatar lain: speak, interrupt, health."""
 
-    def __init__(self, character: str = ch.DEFAULT, time_scale: float = 1.0):
+    def __init__(self, cast=(ch.DEFAULT,), studio: str = ch.DEFAULT_STUDIO, time_scale: float = 1.0):
         self.time_scale = time_scale
-        self.character = ch.get_character(character)
+        self.cast, self.studio = tuple(cast), studio
+        self.who: str | None = None  # host yang mengucapkan kalimat berikutnya
         self._say: _Speech | None = None
         self._pcm = np.zeros(0, np.int16)
         self._lock = threading.Lock()  # suara diambil thread compositor
         self.audio_wanted = False  # compositor menyalakan ini; tanpa pembaca, suara tidak ditimbun
 
-    def set_character(self, cid: str) -> None:
-        self.character = ch.CHARACTERS[cid]
+    def set_cast(self, cast, studio: str) -> None:
+        self.cast, self.studio = tuple(cast), studio
 
-    def warm(self, w: int, h: int, cid: str | None = None) -> None:
-        """Gambar semua keadaan mulut lebih dulu supaya frame pertama tidak tersendat."""
-        for m in range(ch.MOUTHS):
-            for b in (False, True):
-                ch.render(cid or self.character.id, w, h, m, b)
+    def warm(self, w: int, h: int) -> None:
+        ch.warm(self.cast, w, h, self.studio)
 
     async def speak(self, clip: AudioClip) -> None:
         pcm = decode_wav(clip.wav)
         dur = clip.duration * self.time_scale
         real = len(pcm) / RATE > clip.duration * .5  # suara kosong (demo) lebih pendek dari durasinya
-        say = _Speech(time.monotonic(), dur, mouth_track(pcm) if real else [])
+        say = _Speech(time.monotonic(), dur, mouth_track(pcm) if real else [], self.who)
         if self.audio_wanted and real:
             with self._lock:
                 self._pcm = np.concatenate([self._pcm, pcm])
@@ -141,11 +140,14 @@ class Stage:
         i = int(t / STEP)
         return s.track[i] if i < len(s.track) else 0
 
-    def image(self, w: int, h: int) -> np.ndarray:
-        now = time.monotonic()
-        blink, dx, dy = pose(now)
-        k = w / ch.W
-        return ch.render(self.character.id, w, h, self.mouth(now), blink, round(dx * k), round(dy * k))
+    def image(self, w: int, h: int, panel: np.ndarray | None = None) -> np.ndarray:
+        now, cast, say, k = time.monotonic(), self.cast, self._say, w / ch.W
+        moves = []
+        for i, cid in enumerate(cast):
+            blink, dx, dy = pose(now + i * 5.3)  # dua host tidak berkedip dan bernapas bersamaan
+            talks = say is not None and (say.who == cid or say.who not in cast and i == 0)
+            moves.append((self.mouth(now) if talks else 0, blink, round(dx * k), round(dy * k)))
+        return ch.scene(cast, w, h, moves, self.studio, panel)
 
     def pcm(self, n: int) -> bytes:
         """n sampel berikutnya untuk encoder; diam kalau tidak ada yang diucapkan."""

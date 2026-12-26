@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 log = logging.getLogger(__name__)
 
@@ -117,10 +117,20 @@ def jpeg(frame: np.ndarray, width: int) -> bytes:
     return buf.getvalue()
 
 
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def load_still(path, size: tuple[int, int]) -> np.ndarray:
+    with Image.open(path) as img:
+        return np.asarray(ImageOps.fit(ImageOps.exif_transpose(img).convert("RGB"), size, Image.LANCZOS))
+
+
 @dataclass
 class ClipState:
-    proc: subprocess.Popen
+    proc: subprocess.Popen | None
     until: float
+    size: tuple[int, int]
+    still: np.ndarray | None = None  # foto, tidak perlu ffmpeg
 
 
 class Compositor:
@@ -141,9 +151,10 @@ class Compositor:
         self._deadline = 0.0
         self.running = False
 
-    def _decoder(self, src: str, extra: list[str] | None = None) -> subprocess.Popen:
+    def _decoder(self, src: str, extra: list[str] | None = None, size: tuple[int, int] | None = None) -> subprocess.Popen:
+        w, h = size or (self.w, self.h)
         cmd = ["ffmpeg", "-loglevel", "error", *(extra or []), "-i", src, "-an",
-               "-vf", f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h},fps={self.fps}",
+               "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={self.fps}",
                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
@@ -235,7 +246,7 @@ class Compositor:
                 if late > 5:  # server sempat berhenti lama: mulai hitungan baru, jangan mengejar ratusan frame
                     t0, i, sent = time.monotonic(), 0, 0
                 if data is None or late < 1.5 / self.fps:
-                    self.latest = compose_frame(self.source.image(self.w, self.h), self._clip_frame(), self._banner)
+                    self.latest = compose_frame(self.source.image(self.w, self.h, self._clip_frame()), None, self._banner)
                     data = self.latest.tobytes()
                 enc.stdin.write(data)  # tertinggal: kirim ulang frame terakhir supaya siaran tetap waktu nyata
                 i += 1
@@ -270,21 +281,30 @@ class Compositor:
         state = self._clip
         if state is None:
             return None
-        size = self.w * self.h * 3
-        raw = state.proc.stdout.read(size)
-        if len(raw) < size or time.monotonic() > state.until:
+        w, h = state.size
+        raw = b"" if state.proc is None else state.proc.stdout.read(w * h * 3)
+        if time.monotonic() > state.until or state.proc is not None and len(raw) < w * h * 3:
             if self._clip is state:
                 self.hide_clip()
             return None
-        return np.frombuffer(raw, np.uint8).reshape(self.h, self.w, 3)
+        return state.still if state.proc is None else np.frombuffer(raw, np.uint8).reshape(h, w, 3)
 
     def show_clip(self, path: str, seconds: float) -> None:
+        """Tampilkan foto atau video demo. Di studio: panel di depan host. Dengan LiveTalking: layar penuh, host mengecil."""
+        from .characters import panel_size
+
+        size = panel_size(self.w, self.h) if self.source is not None else (self.w, self.h)
+        until = time.monotonic() + seconds
+        if path.lower().endswith(IMAGE_EXT):
+            new = ClipState(None, until, size, load_still(path, size))
+        else:
+            new = ClipState(self._decoder(path, ["-stream_loop", "-1"], size), until, size)
         self.hide_clip()
-        self._clip = ClipState(self._decoder(path), time.monotonic() + seconds)
+        self._clip = new
 
     def hide_clip(self) -> None:
         clip, self._clip = self._clip, None  # dipanggil dari dua thread: ambil sekali
-        if clip:
+        if clip and clip.proc:
             clip.proc.kill()
 
     def set_banner(self, text: str | None) -> None:

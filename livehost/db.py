@@ -285,6 +285,26 @@ def add_missing_columns(engine) -> None:
                 conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'))
 
 
+class HostShop(Base):
+    """Aturan 4: satu host hanya untuk satu akun toko. Satu toko boleh punya banyak host, supaya tiap live bisa berganti."""
+
+    __tablename__ = "host_shop"
+    host_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    shop_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DemoStep(Base):
+    """Satu langkah demo produk: foto atau video asli produk dan penjelasannya. Penjelasan ini FAKTA dari pemilik."""
+
+    __tablename__ = "demo_step"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    text: Mapped[str] = mapped_column(String(300))
+    media: Mapped[str] = mapped_column(String(80))  # nama berkas di data/demo
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 def make_sessionmaker(url: str):
     return sessionmaker(bind=make_engine(url), expire_on_commit=False)
 

@@ -18,7 +18,7 @@ import logging
 import re
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -26,9 +26,9 @@ from sqlalchemy import select
 from ..brain.replies import ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
 from ..brain.triage import triage
-from ..db import AppSetting, AvatarBinding, Comment, LiveSession, SessionMetric, Utterance, utcnow
+from ..db import AppSetting, AvatarBinding, Comment, DemoStep, HostShop, LiveSession, SessionMetric, Utterance, utcnow
 from ..kb.store import KnowledgeBase
-from ..media.characters import DEFAULT, get_character, persona
+from ..media.characters import CHARACTERS, DEFAULT_STUDIO, MAX_CAST, STUDIOS, persona
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ def ensure_avatar_binding(sm, avatar_id: str, shop_id: int) -> None:
 
 
 def choose_avatar(sm, avatar_id: str, shop_id: int) -> None:
-    """Pemilik mengganti karakter toko. Aturan 4 tetap: karakter milik toko lain ditolak, dan toko hanya punya satu."""
+    """Pemilik mengganti host mesin GPU. Aturan 4 tetap: karakter milik toko lain ditolak, dan toko hanya punya satu."""
     with sm() as s:
         taken = s.get(AvatarBinding, avatar_id)
         if taken:
@@ -74,10 +74,56 @@ def choose_avatar(sm, avatar_id: str, shop_id: int) -> None:
         s.commit()
 
 
-def saved_character(sm) -> str:
+def claim_hosts(sm, ids, shop_id: int) -> None:
+    """Aturan 4: host milik toko lain ditolak."""
     with sm() as s:
-        row = s.get(AppSetting, "character")
-        return get_character(row.value if row else DEFAULT).id
+        for cid in ids:
+            row = s.get(HostShop, cid)
+            if row is None:
+                s.add(HostShop(host_id=cid, shop_id=shop_id))
+            elif row.shop_id != shop_id:
+                raise RuleViolation(f"{CHARACTERS[cid].name} sudah dipakai toko {row.shop_id}. Satu host hanya untuk satu toko.")
+        s.commit()
+
+
+@dataclass
+class CastPlan:
+    """Siapa yang live. auto: tiap live host yang paling lama tidak tampil; manual: pilihan pemilik."""
+
+    auto: bool = True
+    size: int = 1
+    ids: list[str] = field(default_factory=list)
+    studio: str = DEFAULT_STUDIO
+
+    @classmethod
+    def load(cls, sm) -> "CastPlan":
+        with sm() as s:
+            row = s.get(AppSetting, "cast")
+        p = cls(**json.loads(row.value)) if row else cls()
+        p.ids = [i for i in p.ids if i in CHARACTERS][:MAX_CAST]
+        p.studio = p.studio if p.studio in STUDIOS else DEFAULT_STUDIO
+        p.auto = p.auto or not p.ids
+        return p
+
+    def pick(self, sm, shop_id: int) -> list[str]:
+        if not self.auto:
+            return self.ids
+        with sm() as s:
+            row = s.get(AppSetting, "cast_history")
+            taken = {h.host_id for h in s.scalars(select(HostShop)) if shop_id and h.shop_id != shop_id}
+        used = row.value.split(",") if row else []  # yang terakhir tampil ada di belakang
+        free = [c for c in CHARACTERS if c not in taken]
+        if not free:
+            raise RuleViolation("Semua host sudah dipakai toko lain. Satu host hanya untuk satu toko.")
+        return sorted(free, key=lambda c: used.index(c) if c in used else -1)[:self.size]
+
+
+def remember_cast(sm, ids) -> None:
+    with sm() as s:
+        row = s.get(AppSetting, "cast_history")
+        used = [c for c in (row.value.split(",") if row else []) if c in CHARACTERS and c not in ids]
+        s.merge(AppSetting(key="cast_history", value=",".join([*used, *ids]), updated_at=utcnow()))
+        s.commit()
 
 
 def binding_id(host_id: str) -> str:
@@ -116,6 +162,7 @@ class Spoken:
     comment_id: int | None = field(default=None, compare=False)
     received_mono: float | None = field(default=None, compare=False)
     started: bool = field(default=False, compare=False)
+    media: str | None = field(default=None, compare=False)  # foto atau video demo
     asked: dict | None = field(default=None, compare=False)  # komentar yang dijawab: username dan text
 
 
@@ -139,13 +186,19 @@ class Orchestrator:
         self._thinking: dict[int, dict] = {}  # komentar yang sedang dicarikan jawaban
         self._writing: str | None = None  # bagian naskah yang sedang ditulis
         self._speaking: dict | None = None
-        # Karakter bawaan hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
-        self.stage = speaker.avatar if hasattr(speaker.avatar, "set_character") else None
+        self._turn = 0  # giliran bicara saat live berdua
+        self.cast: list[str] = []
+        # Host studio hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
+        self.stage = speaker.avatar if hasattr(speaker.avatar, "set_cast") else None
         self._style_base = (replies.system, script.system)
         self.gpu = speaker.avatar if hasattr(speaker.avatar, "hosts") else None
         self.host: dict | None = None  # host realistis yang dipilih: id, name, gender, origin, look
         if self.stage is not None:
-            self._apply_character(saved_character(sm))
+            self.plan = CastPlan.load(sm)
+            try:
+                self._apply_cast(self.plan.pick(sm, self.shop_id))
+            except RuleViolation:  # semua host milik toko lain: live ditolak saat dimulai, dashboard tetap jalan
+                self._apply_cast(list(CHARACTERS)[:1])
         elif self.gpu is not None:
             with sm() as s:
                 row = s.get(AppSetting, "real_host")
@@ -179,33 +232,48 @@ class Orchestrator:
         p = self.s.data_dir / "voices" / f"{cid}.onnx"
         return p if p.exists() else None
 
-    def _apply_character(self, cid: str) -> None:
-        c = get_character(cid)
-        self.stage.set_character(c.id)
-        self.replies.system, self.script.system = (x + persona(c) for x in self._style_base)
-        if hasattr(self.speaker.tts, "use_voice"):
+    def _apply_cast(self, ids) -> None:
+        self.cast = list(ids)
+        hosts = [CHARACTERS[c] for c in ids]
+        self.stage.set_cast(ids, self.plan.studio)
+        self.replies.system, self.script.system = (x + persona(hosts) for x in self._style_base)
+        for c in hosts:
             v = self.voice_file(c.id)
-            self.speaker.tts.use_voice(str(v) if v else None)
+            self.speaker.voices[c.id] = (str(v), 1.0) if v else (None, c.pitch)
 
-    def set_character(self, cid: str) -> None:
-        """Pilih karakter. Berlaku langsung, juga saat live, dan diingat setelah restart."""
+    def set_cast(self, plan: CastPlan) -> None:
+        """Atur host dan studio. Berlaku langsung, juga saat live, dan diingat setelah restart."""
         if self.stage is None:
-            raise RuleViolation("Karakter ilustrasi tidak dipakai di server ini.")
-        if self.shop_id:
-            choose_avatar(self.sm, cid, self.shop_id)
+            raise RuleViolation("Host studio tidak dipakai di server ini.")
+        # Saat live dengan pilihan otomatis, host yang sedang tampil tetap; pergantian terjadi di live berikutnya.
+        keep = self.running and plan.auto and len(self.cast) == plan.size
+        ids = self.cast if keep else plan.pick(self.sm, self.shop_id)
+        if self.shop_id and (self.running or not plan.auto):
+            claim_hosts(self.sm, ids, self.shop_id)
+        value = json.dumps({"auto": plan.auto, "size": plan.size, "ids": plan.ids, "studio": plan.studio})
         with self.sm() as s:
-            s.merge(AppSetting(key="character", value=cid, updated_at=utcnow()))
+            s.merge(AppSetting(key="cast", value=value, updated_at=utcnow()))
             s.commit()
-        self._apply_character(cid)
-        self.bus.publish({"type": "character", "id": cid, "name": get_character(cid).name})
+        self.plan = plan
+        self._apply_cast(ids)
+        if self.running:
+            remember_cast(self.sm, ids)
+        self.bus.publish({"type": "character"})
+
+    def _next_speaker(self) -> str | None:
+        """Live berdua: tiap kalimat berganti orang."""
+        if not self.cast:
+            return None
+        self._turn += 1
+        return self.cast[(self._turn - 1) % len(self.cast)]
 
     def _apply_host(self, host: dict) -> None:
         self.host = host
-        c = SimpleNamespace(**host)
-        self.replies.system, self.script.system = (x + persona(c) for x in self._style_base)
-        if hasattr(self.speaker.tts, "use_voice"):
-            v = self.voice_file(host["id"])
-            self.speaker.tts.use_voice(str(v) if v else None)
+        # Host bawaan yang dibuat ulang di mesin GPU tetap memakai detail karakter lengkap dari aplikasi.
+        c = CHARACTERS.get(host["id"]) or SimpleNamespace(**host)
+        self.replies.system, self.script.system = (x + persona([c]) for x in self._style_base)
+        v = self.voice_file(host["id"])
+        self.speaker.voices[None] = (str(v) if v else None, 1.0)
 
     async def set_host(self, cid: str) -> None:
         """Pilih host realistis. LiveTalking harus dinyalakan ulang untuk ini, jadi tidak bisa di tengah live."""
@@ -253,7 +321,8 @@ class Orchestrator:
     async def start(self, title: str, cover_image_url: str = "", description: str = "Live dengan host AI") -> int:
         shop_id = self.shop_id
         if self.stage is not None:
-            choose_avatar(self.sm, self.stage.character.id, shop_id)
+            self._apply_cast(self.plan.pick(self.sm, shop_id))
+            claim_hosts(self.sm, self.cast, shop_id)
         elif self.gpu is not None:
             await self._ready_host(shop_id)
         else:
@@ -288,6 +357,8 @@ class Orchestrator:
         if self.stop_reason:  # compositor gagal atau admin menekan stop selagi live disiapkan
             await self._abort_start(sid)
         self.running = True
+        if self.stage is not None:
+            remember_cast(self.sm, self.cast)  # live berikutnya memakai host lain
         await self._next_product()  # langsung sorot produk pertama
         if not self.running:
             await self._abort_start(sid)
@@ -501,6 +572,8 @@ class Orchestrator:
                 if sp.started:
                     await self.speaker.interrupt()
                     self.bus.publish({"type": "interrupted", "text": sp.text})
+                    if sp.media:  # langkah demo tidak boleh terlewat: diulang setelah komentar dijawab
+                        self._requeue(sp)
                 else:  # belum sempat diucapkan: kembalikan ke antrean
                     self._requeue(sp)
             except Exception as e:
@@ -546,16 +619,16 @@ class Orchestrator:
         if self.script_lines:
             ln = self.script_lines.popleft()
             prio = PRIO_PROMO if ln.kind in ("cta", "voucher") else PRIO_SCRIPT
-            return Spoken(prio, next(self.seq), ln.kind, ln.text, ln.fact_ids, ln.item_id)
+            return Spoken(prio, next(self.seq), ln.kind, ln.text, ln.fact_ids, ln.item_id, media=ln.media)
         return None
 
     async def _insert_segment(self, kind: str) -> None:
         self.script_lines.extendleft(reversed(await self._write(self.focus_item_id, kind)))
 
-    async def _write(self, item_id: int | None, kind: str) -> list[ScriptLine]:
+    async def _write(self, item_id: int | None, kind: str, step: str | None = None) -> list[ScriptLine]:
         self._writing = kind
         try:
-            return await self.script.segment(item_id, kind)
+            return await self.script.segment(item_id, kind, step=step)
         finally:
             self._writing = None
 
@@ -595,10 +668,23 @@ class Orchestrator:
             self.compositor.show_clip(product.clip_path, seconds=25)
             self.script_lines.extend(await self._write(nxt, "clip"))
         self.script_lines.extend(await self._write(nxt, "detail"))
+        await self._write_demo(nxt)
+
+    async def _write_demo(self, item_id: int) -> None:
+        """Demo produk langkah demi langkah: gambar tiap langkah tampil selama kalimatnya diucapkan."""
+        with self.sm() as s:
+            steps = s.scalars(select(DemoStep).where(DemoStep.item_id == item_id).order_by(DemoStep.id)).all()
+        for st in steps:
+            path = self.s.data_dir / "demo" / st.media
+            if not path.exists():
+                log.warning("Berkas demo hilang: %s", path)
+                continue
+            lines = await self._write(item_id, "demo", st.text) or [ScriptLine(st.text, ["demo:langkah"], item_id)]
+            self.script_lines.extend(replace(ln, media=str(path)) for ln in lines[:2])
 
     def _requeue(self, sp: Spoken) -> None:
         if sp.kind in ("script", "cta", "voucher"):
-            self.script_lines.appendleft(ScriptLine(sp.text, sp.fact_ids, sp.item_id, sp.kind))
+            self.script_lines.appendleft(ScriptLine(sp.text, sp.fact_ids, sp.item_id, sp.kind, sp.media))
         else:
             self.queue.put_nowait(sp)
 
@@ -623,11 +709,22 @@ class Orchestrator:
         self.guard.add(sp.text)
         self.bus.publish({"type": "utterance", "kind": sp.kind, "text": sp.text, "fact_ids": sp.fact_ids,
                           "comment_id": sp.comment_id})
-        self._speaking = {"kind": sp.kind, "text": sp.text, "asked": sp.asked, "since": time.time()}
+        who = self._next_speaker()
+        self._speaking = {"kind": sp.kind, "text": sp.text, "asked": sp.asked, "since": time.time(),
+                          "who": CHARACTERS[who].name if who and len(self.cast) > 1 else "", "demo": bool(sp.media)}
+        if sp.media and self.compositor is not None:
+            try:
+                await asyncio.to_thread(self.compositor.show_clip, sp.media, 60)
+            except Exception as e:  # noqa: BLE001 - berkas rusak: tetap bicara, tanpa gambar
+                log.warning("Gambar demo gagal ditampilkan: %s", e)
         try:
-            await self.speaker.say(sp.text)
+            await self.speaker.say(sp.text, who)
         finally:
             self._speaking = None
+            if sp.media and self.compositor is not None:
+                nxt = self.script_lines[0] if self.script_lines else None
+                if nxt is None or nxt.media != sp.media:
+                    self.compositor.hide_clip()
 
     def _mark_skipped(self, comment_id: int | None) -> None:
         if not comment_id:

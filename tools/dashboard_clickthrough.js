@@ -110,12 +110,23 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.click('#screenDlg [data-close]');
   ok('Perbesar opens the large screen and Tutup closes it');
   await page.click('.side a[href="#pengaturan"]');
-  await page.waitForFunction(() => document.querySelectorAll('.char').length === 6);
-  await page.click('.char:has(input[value=bima])');
+  await page.waitForFunction(() => document.querySelectorAll('.char').length === 8);
+  await page.check('input[name=castMode][value=manual]');
+  await page.check('input[name=castSize][value="2"]');
+  await page.click('.char:has(input[value=jessica])');
   await page.click('#chSave');
   await page.click('#dlgOk');
-  await page.waitForFunction(() => document.getElementById('chNow').textContent === 'Dipakai: Bima', null, { timeout: 15000 });
-  ok('Karakter host: 6 characters, switching to Bima during live asks for confirmation and is applied');
+  await page.waitForFunction(() => document.getElementById('chNow').textContent === 'Sedang live: Laras dan Jessica', null, { timeout: 15000 });
+  ok('Karakter host: 8 women, switching to a pair during live asks for confirmation and is applied');
+  await page.setInputFiles('#demoFile', { name: 'kuku.png', mimeType: 'image/png', buffer: await page.screenshot() });
+  await page.fill('#demoText', 'Oleskan lem tipis di kuku.');
+  await page.click('#demoAdd');
+  await page.waitForFunction(() => { const i = document.querySelector('.steps img'); i?.scrollIntoView(); return i?.naturalWidth > 0; }, null, { timeout: 15000 });
+  ok('Demo produk: a step with a photo is uploaded and previewed');
+  await page.click('.steps button');
+  await page.click('#dlgOk');
+  await page.waitForFunction(() => !document.querySelector('.steps li'), null, { timeout: 10000 });
+  ok('Demo produk: the step can be removed');
   await page.click('.side a[href="#live"]');
 
   // pages: each sidebar link shows exactly one view, header title follows, Back returns

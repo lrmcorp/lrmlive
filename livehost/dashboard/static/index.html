@@ -220,7 +220,7 @@
   #screenDlg .screen { max-height: 78vh; margin: 0 auto; max-width: 100%; }
   /* Pemilih karakter */
   .pick { padding: 1.25rem; display: grid; gap: 1.25rem; grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
-  .chars { display: grid; gap: .75rem; grid-template-columns: repeat(3, minmax(0, 13rem)); border: 0; padding: 0; margin: 0; min-width: 0; }
+  .chars { display: grid; gap: .75rem; grid-template-columns: repeat(4, minmax(0, 13rem)); border: 0; padding: 0; margin: 0; min-width: 0; }
   .char { position: relative; display: block; border: 1px solid var(--slate-200); border-radius: var(--r-xl); overflow: hidden; background: #fff; cursor: pointer; }
   .char:hover { border-color: var(--slate-300); }
   .char input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; padding: 0; }
@@ -230,6 +230,24 @@
   .char span { display: grid; padding: .625rem .75rem .75rem; }
   .char b { color: var(--slate-900); }
   .char .status { display: inline-flex; position: absolute; top: .5rem; left: .5rem; padding: .125rem .625rem; }
+  .cast-opts { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin-bottom: 1.25rem; }
+  .cast-opts fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .cast-opts legend, .field b { display: block; padding: 0; margin-bottom: .375rem; font-weight: 600; font-size: .875rem; color: var(--slate-900); }
+  .cast-opts fieldset label { display: flex; align-items: center; gap: .5rem; min-height: 32px; cursor: pointer; }
+  .cast-opts input[type=radio] { width: 1.125rem; height: 1.125rem; min-height: 0; accent-color: var(--em-700); }
+  .chars.auto .char:not(.on) img { opacity: .55; }
+  #chMore { margin-top: 1.25rem; }
+  #chMore h3 { font-size: 1rem; color: var(--slate-900); margin: 0 0 .5rem; }
+  .demo-in { padding: 1.25rem; display: grid; gap: 1rem; }
+  .demo-form { display: grid; gap: .875rem; max-width: 36rem; justify-items: start; }
+  .demo-form .field { width: 100%; }
+  .demo-form .field > :not(b) { width: 100%; }
+  .steps { list-style: none; margin: .5rem 0 1.25rem; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+  .steps li { display: grid; gap: .5rem; align-content: start; font-size: .875rem; }
+  .steps img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: var(--r-lg); background: var(--slate-100); }
+  .traits { margin: 0; display: grid; gap: .5rem; font-size: .8125rem; }
+  .traits dt { font-weight: 600; color: var(--slate-900); }
+  .traits dd { margin: 0; color: var(--slate-600); }
   .pick .side-pv { display: grid; gap: .75rem; }
   @media (max-width: 1279px) {
     .desk { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
@@ -814,14 +832,40 @@
             <form class="pick" id="chForm">
               <div class="side-pv">
                 <div class="screen"><img id="chImg" alt="" width="360" height="640" hidden><p id="chMsg">Memuat contoh...</p></div>
+                <button type="submit" class="btn primary" id="chSave" disabled><span>Simpan</span></button>
                 <p class="hint" id="chDesc" aria-live="polite"></p>
-                <button type="submit" class="btn primary" id="chSave" disabled><span>Pakai karakter ini</span></button>
               </div>
               <div>
-                <fieldset class="chars" id="chars"><legend class="sr-only">Pilih karakter</legend></fieldset>
+                <div class="cast-opts" id="castOpts">
+                  <fieldset><legend>Pergantian host</legend>
+                    <label><input type="radio" name="castMode" value="auto"> Otomatis, beda tiap live</label>
+                    <label><input type="radio" name="castMode" value="manual"> Pilih sendiri</label></fieldset>
+                  <fieldset><legend>Jumlah host</legend>
+                    <label><input type="radio" name="castSize" value="1"> Satu</label>
+                    <label><input type="radio" name="castSize" value="2"> Dua, kiri dan kanan</label></fieldset>
+                  <label class="field"><b>Studio</b><select id="castStudio"></select></label>
+                </div>
+                <fieldset class="chars" id="chars"><legend class="sr-only">Pilih host</legend></fieldset>
                 <p class="hint" id="chNote" style="margin-top:.875rem"></p>
+                <section id="chMore" hidden><h3 id="chMoreT"></h3><dl class="traits" id="chTraits"></dl></section>
               </div>
             </form>
+          </section>
+          <section class="card" aria-labelledby="demoTitle">
+            <div class="card-h"><h2 id="demoTitle">Demo produk</h2></div>
+            <div class="demo-in">
+              <p class="hint">Foto atau video asli produk, satu per langkah. Saat produknya dibahas, gambar tampil besar di depan host dan host menjelaskan langkah itu. Contoh kuku press-on: tunjukkan isi kotak, oleskan lem, tempel dan tekan.</p>
+              <form id="demoForm" class="demo-form">
+                <label class="field"><b>Produk</b><select id="demoItem" required></select></label>
+                <label class="field"><b>Yang dijelaskan host</b><textarea id="demoText" rows="2" minlength="5" maxlength="300" required placeholder="Oleskan lem tipis di kuku, lalu tunggu sampai agak lengket."></textarea></label>
+                <label class="field"><b>Foto atau video</b><input type="file" id="demoFile" accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.webm" required></label>
+                <p class="hint">Tulis hanya yang benar tentang produk ini: host akan mengucapkannya sebagai fakta. Maksimal 100 MB.</p>
+                <p class="auth-err" id="demoErr" role="alert" hidden></p>
+                <button type="submit" class="btn primary" id="demoAdd"><span>Tambah langkah</span></button>
+              </form>
+              <p class="hint" id="demoNote"></p>
+              <div id="demoList"></div>
+            </div>
           </section>
           <details class="card setup" id="shopSetup" hidden>
             <summary>Alamat untuk Shopee dan TikTok</summary>
@@ -1043,7 +1087,7 @@ function showView(focus) {
   $("viewTitle").textContent = title;
   document.title = `${title} · Host AI Shopee`;
   if (v === "pesanan") { loadShop(); loadOrders(); }
-  if (v === "pengaturan") { loadShop(); loadChars(); }
+  if (v === "pengaturan") { loadShop(); loadChars(); loadDemos(); }
   if (v === "live") pollNow();
   if (v === "akun") loadAccount();
   if (focus) { window.scrollTo(0, 0); $("main").focus({preventScroll: true}); }
@@ -1675,7 +1719,8 @@ function pvSource(src) {
 }
 previewLoop($("pvImg"), $("pvMsg"), () => "/api/preview.jpg", () => currentView() === "live" && !$("screenDlg").open, pvSource);
 previewLoop($("bigImg"), $("bigMsg"), () => "/api/preview.jpg", () => $("screenDlg").open);
-previewLoop($("chImg"), $("chMsg"), () => "/api/preview.jpg?character=" + encodeURIComponent(ui.charPick), () => currentView() === "pengaturan" && !!ui.charPick);
+previewLoop($("chImg"), $("chMsg"), () => "/api/preview.jpg?cast=" + encodeURIComponent(ui.pick.join(",")) + "&studio=" + encodeURIComponent($("castStudio").value),
+  () => currentView() === "pengaturan" && !!ui.pick?.length);
 $("pvBig").onclick = () => $("screenDlg").showModal();
 
 const DOING = {off: ["Belum live", ""], speaking: ["Sedang bicara", "ok"], thinking: ["Menyiapkan jawaban", "info"],
@@ -1690,7 +1735,7 @@ function renderNow(a) {
   const s = a.speaking;
   $("nowSay").hidden = !s;
   if (s) {
-    $("nowText").textContent = s.text;
+    $("nowText").textContent = (s.who ? s.who + ": " : "") + s.text;
     $("nowAsk").hidden = false;
     $("nowAsk").textContent = s.asked ? "Menjawab " + asked(s.asked) : (KIND[s.kind] || [s.kind])[0] + (s.kind === "script" && a.product ? ": " + a.product : "");
   }
@@ -1708,45 +1753,118 @@ async function pollNow() {
   if (ui.me) ui.nowTimer = setTimeout(pollNow, ui.state === "idle" ? 4000 : 1000);
 }
 
-// Pemilih karakter (Pengaturan): klik kartu untuk melihat contoh bicara, tombol untuk memakainya.
+// Host live (Pengaturan). Otomatis: server memilih host yang paling lama tidak tampil. Klik kartu untuk melihat contohnya.
+const names = (ids) => ids.map((i) => ui.chars.items.find((c) => c.id === i)?.name).filter(Boolean).join(" dan ");
+const radio = (n) => document.querySelector(`input[name=${n}]:checked`)?.value;
+function castForm() {
+  const gpu = ui.chars.kind === "nyata";
+  const auto = !gpu && radio("castMode") === "auto", size = gpu ? 1 : Number(radio("castSize"));
+  return {gpu, auto, size, studio: $("castStudio").value};
+}
 function showChar() {
-  const c = ui.chars?.items.find((x) => x.id === ui.charPick); if (!c) return;
-  const used = ui.chars.selected === c.id, owner = ui.me?.role === "pemilik";
-  $("chDesc").textContent = [c.name, c.gender, c.origin].filter(Boolean).join(", ") + "." + (c.look ? ` ${c.look}.` : "");
-  $("chImg").alt = ui.chars.kind === "nyata" ? `Foto ${c.name}` : `Contoh ${c.name} sedang bicara`;
-  $("chSave").disabled = used || !owner || !ui.chars.available;
-  $("chSave").querySelector("span").textContent = used ? `${c.name} sedang dipakai` : `Pakai ${c.name}`;
+  const {gpu, auto, size, studio} = castForm(), owner = ui.me?.role === "pemilik", r = ui.chars;
+  const last = r.items.find((x) => x.id === ui.pick.at(-1));
+  $("chars").classList.toggle("auto", auto);
+  for (const b of $("chars").querySelectorAll("input")) { b.checked = ui.pick.includes(b.value); b.closest(".char").classList.toggle("on", b.checked); }
+  $("chImg").alt = (gpu ? "Foto " : "Contoh ") + names(ui.pick);
+  $("chDesc").textContent = last ? `${last.name}, ${last.origin}. ${last.look}.` : "";
+  $("chMore").hidden = !last?.details;
+  $("chMoreT").textContent = last ? "Detail " + last.name : "";
+  $("chTraits").replaceChildren(...(last?.details || []).map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v}))));
+  const p = r.plan, same = gpu ? r.selected === ui.pick[0] : p && p.auto === auto && p.size === size && p.studio === studio && (auto || p.ids.join() === ui.pick.join());
+  const short = !auto && ui.pick.length < size;
+  $("chSave").disabled = same || short || !owner || !r.available;
+  $("chSave").querySelector("span").textContent = same ? "Tersimpan" : short ? `Pilih ${size} host` : auto ? "Simpan" : "Pakai " + names(ui.pick);
 }
 async function loadChars() {
   let r;
   try { r = await api("/api/characters"); }
-  catch (e) { if (e.status !== 401) $("chNote").textContent = "Gagal memuat karakter: " + e.message; return; }
+  catch (e) { if (e.status !== 401) $("chNote").textContent = "Gagal memuat host: " + e.message; return; }
   ui.chars = r;
-  if (!r.items.some((c) => c.id === ui.charPick)) ui.charPick = r.items.find((c) => c.id === r.selected)?.id || r.items[0]?.id;
-  const used = r.items.find((c) => c.id === r.selected);
-  $("chNow").textContent = used ? "Dipakai: " + used.name : "";
+  const gpu = r.kind === "nyata", used = gpu ? [r.selected].filter(Boolean) : r.selected, live = ui.state === "live" || ui.state === "paused";
+  ui.pick = used.length ? [...used] : r.items.slice(0, 1).map((c) => c.id);
+  $("castOpts").hidden = gpu;
+  if (r.plan) {
+    document.querySelector(`input[name=castMode][value=${r.plan.auto ? "auto" : "manual"}]`).checked = true;
+    document.querySelector(`input[name=castSize][value="${r.plan.size}"]`).checked = true;
+    $("castStudio").replaceChildren(...r.studios.map((s) => el("option", {value: s.id, textContent: s.name})));
+    $("castStudio").value = r.plan.studio;
+  }
+  $("chNow").textContent = used.length ? (live ? "Sedang live: " : "Live berikutnya: ") + names(used) : "";
   if (!r.items.length) { $("chImg").hidden = true; $("chMsg").hidden = false; $("chMsg").textContent = "Belum ada host."; $("chSave").disabled = true; }
   $("chars").replaceChildren($("chars").querySelector("legend"), ...r.items.map((c) => el("label", {class: "char"},
-    el("input", {type: "radio", name: "character", value: c.id, checked: c.id === ui.charPick}),
-    el("img", {src: `/api/characters/${c.id}.jpg`, alt: "", width: 270, height: 300, loading: "lazy"}),
-    c.id === r.selected ? el("em", {class: "status ok", style: "font-style:normal", textContent: "dipakai"}) : null,
-    el("span", {}, el("b", {textContent: c.name}), el("small", {class: "note", textContent: c.origin})))));
+    el("input", {type: "checkbox", value: c.id}),
+    el("img", {src: `/api/characters/${c.id}.jpg`, alt: "", width: 324, height: 360, loading: "lazy"}),
+    used.includes(c.id) ? el("em", {class: "status ok", style: "font-style:normal", textContent: live ? "tampil" : "berikutnya"}) : null,
+    el("span", {}, el("b", {textContent: c.name}), el("small", {class: "note", textContent: [c.group, c.origin].filter(Boolean).join(", ")})))));
   const own = r.items.some((c) => c.own_voice);
-  $("chNote").textContent = !r.available ? (r.error || "Server ini berjalan tanpa avatar.") + (r.kind === "nyata" ? " Nyalakan dulu mesin GPU (deploy/DEPLOY.md bagian 6)." : "")
-    : r.kind === "nyata" ? (r.items.length ? "Host realistis buatan AI. Hanya bisa diganti saat live tidak berjalan; setelah diganti, tunggu sekitar satu menit sebelum live." : "Belum ada host realistis. Buat dari foto atau video wajah buatan AI (deploy/DEPLOY.md bagian 6).")
-    : (ui.me?.role === "pemilik" ? "" : "Hanya akun Pemilik yang bisa mengganti karakter. ")
-      + "Contoh di sini tanpa suara. " + (own ? "Karakter tanpa file suara sendiri memakai suara bawaan." : "Semua karakter memakai suara bawaan yang sama sampai file suara masing-masing dipasang di server.");
-  showChar();
+  $("chNote").textContent = !r.available ? (r.error || "Server ini berjalan tanpa avatar.") + (gpu ? " Nyalakan dulu mesin GPU (deploy/DEPLOY.md bagian 6)." : "")
+    : gpu ? (r.items.length ? "Hanya bisa diganti saat live tidak berjalan; setelah diganti, tunggu sekitar satu menit sebelum live." : "Belum ada host di mesin GPU (deploy/DEPLOY.md bagian 6).")
+    : (ui.me?.role === "pemilik" ? "" : "Hanya akun Pemilik yang bisa mengatur host. ") + "Semua wajah buatan AI, bukan orang sungguhan. Contoh di sini tanpa suara. "
+      + (own ? "" : "Suaranya dibedakan dari satu suara bawaan sampai file suara tiap host dipasang di server.");
+  if (r.items.length) showChar();
 }
-$("chars").addEventListener("change", (e) => { ui.charPick = e.target.value; showChar(); });
+$("chars").addEventListener("change", (e) => {
+  const {auto, size} = castForm(), id = e.target.value;
+  // Mode otomatis: klik hanya untuk melihat contoh. Mode manual: pilihan terlama diganti kalau sudah penuh.
+  if (auto) ui.pick = [id];
+  else if (!e.target.checked && ui.pick.length > 1) ui.pick = ui.pick.filter((x) => x !== id);
+  else ui.pick = [...ui.pick.filter((x) => x !== id), id].slice(-size);
+  showChar();
+});
+$("castOpts").addEventListener("change", () => {
+  const {auto, size} = castForm();
+  if (auto && ui.chars.plan.auto && ui.chars.plan.size === size) ui.pick = [...ui.chars.selected];
+  else if (ui.pick.length > size) ui.pick = ui.pick.slice(-size);
+  else if (ui.pick.length < size) ui.pick = [...ui.pick, ui.chars.items.find((c) => !ui.pick.includes(c.id)).id];
+  showChar();
+});
 $("chForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const c = ui.chars.items.find((x) => x.id === ui.charPick);
+  const {gpu, auto, size, studio} = castForm(), who = names(ui.pick);
   if ((ui.state === "live" || ui.state === "paused")
-      && !await confirmAction(`Ganti ke ${c.name} sekarang?`, "Live sedang berjalan. Penonton langsung melihat host berganti.", "Ganti karakter")) return;
-  const ok = await busy($("chSave"), "Mengganti...", () => api("/api/character", {method: "POST", body: JSON.stringify({id: c.id})}));
+      && !await confirmAction("Ubah tampilan live sekarang?", "Live sedang berjalan. Penonton langsung melihat perubahannya.", "Ubah")) return;
+  const ok = await busy($("chSave"), "Menyimpan...", () => gpu ? api("/api/character", {method: "POST", body: JSON.stringify({id: ui.pick[0]})})
+    : api("/api/cast", {method: "POST", body: JSON.stringify({auto, size, studio, ids: auto ? [] : ui.pick})}));
   await loadChars();
-  if (ok) announce(`${c.name} sekarang menjadi host.`);
+  if (ok) announce(auto ? "Host berganti otomatis di tiap live." : `${who} sekarang menjadi host.`);
+});
+
+// Demo produk (Pengaturan)
+async function loadDemos() {
+  let r;
+  try { r = await api("/api/demos"); }
+  catch (e) { if (e.status !== 401) $("demoNote").textContent = "Gagal memuat demo: " + e.message; return; }
+  const owner = ui.me?.role === "pemilik", keep = $("demoItem").value;
+  $("demoForm").hidden = !owner || !r.products.length;
+  $("demoItem").replaceChildren(...r.products.map((p) => el("option", {value: p.item_id, textContent: p.name})));
+  if (r.products.some((p) => p.item_id === keep)) $("demoItem").value = keep;
+  $("demoNote").textContent = !r.products.length ? "Belum ada produk. Produk muncul setelah toko terhubung dan tersinkron."
+    : !owner ? "Hanya akun Pemilik yang bisa menambah atau menghapus demo." : r.steps.length ? "" : "Belum ada langkah demo.";
+  const title = (id) => r.products.find((p) => p.item_id === id)?.name || "Produk nonaktif";
+  $("demoList").replaceChildren(...[...new Set(r.steps.map((s) => s.item_id))].flatMap((id) => [
+    el("h3", {textContent: title(id)}),
+    el("ol", {class: "steps"}, ...r.steps.filter((s) => s.item_id === id).map((s, n) => el("li", {},
+      el("img", {src: `/api/demos/${s.id}.jpg`, alt: `Tampilan langkah ${n + 1} di layar live`, width: 360, height: 640, loading: "lazy"}),
+      el("span", {textContent: `${n + 1}. ${s.text}${s.video ? " (video)" : ""}`}),
+      owner ? el("button", {type: "button", class: "btn ghost", textContent: "Hapus", "aria-label": `Hapus langkah ${n + 1}`, onclick: async (e) => {
+        if (!await confirmAction("Hapus langkah ini?", s.text, "Hapus")) return;
+        await busy(e.target, "Menghapus...", () => api(`/api/demos/${s.id}`, {method: "DELETE"}));
+        loadDemos();
+      }}) : null)))]));
+}
+$("demoForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("demoErr").hidden = true;
+  const f = $("demoFile").files[0];
+  if (f.size > 100 * 1024 * 1024) return formError("demoErr", "Berkas terlalu besar, maksimal 100 MB.");
+  const d = new FormData();
+  d.append("item_id", $("demoItem").value); d.append("text", $("demoText").value.trim()); d.append("file", f);
+  const ok = await busy($("demoAdd"), "Mengunggah...", () => api("/api/demos", {method: "POST", body: d, headers: {}}));
+  if (!ok) return;
+  $("demoText").value = ""; $("demoFile").value = "";
+  await loadDemos();
+  announce("Langkah demo ditambahkan.");
 });
 
 function connect() {
@@ -1807,7 +1925,7 @@ async function start(me) {
   try { setState(await api("/api/state")); } catch (e) { if (e.status === 401) return; notify(e.message); }
   if (ui.state === "idle") await loadLists();
   startShop();
-  pollNow(); if (currentView() === "pengaturan") loadChars();
+  pollNow(); if (currentView() === "pengaturan") { loadChars(); loadDemos(); }
   connect();
   clearInterval(ui.poll);
   ui.poll = setInterval(async () => { try { setState(await api("/api/state")); } catch {} }, 5000);

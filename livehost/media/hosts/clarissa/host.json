@@ -1,0 +1,36 @@
+{
+  "order": 7,
+  "name": "Clarissa",
+  "gender": "perempuan",
+  "origin": "Semarang",
+  "group": "Chindo",
+  "look": "Rambut cokelat madu bergelombang besar dan blus sutra hijau sage",
+  "face": "Kulit terang, wajah panjang ramping, tulang pipi tinggi, mata besar yang naik di ujung.",
+  "hair": "Cokelat madu, gelombang besar, belahan samping, tanpa hijab.",
+  "outfit": "Blus sutra hijau sage berkerah dan anting emas kecil.",
+  "personality": "Modis, luwes, dan peka soal padu padan.",
+  "speech": "Bicara seperti penata gaya yang ramah, sering memberi contoh pemakaian.",
+  "phrases": [
+    "Coba bayangin dipadukan ya, Kak.",
+    "Simpel tapi manis, Kak.",
+    "Mau aku tunjukin lagi?"
+  ],
+  "pitch": 1.015,
+  "head": [
+    360,
+    440,
+    300
+  ],
+  "mouth": [
+    260,
+    560,
+    460,
+    680
+  ],
+  "eyes": [
+    220,
+    390,
+    500,
+    480
+  ]
+}

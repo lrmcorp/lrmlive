@@ -1,0 +1,36 @@
+{
+  "order": 1,
+  "name": "Vania",
+  "gender": "perempuan",
+  "origin": "Jakarta",
+  "group": "Chindo",
+  "look": "Rambut hitam panjang lurus dan kemeja linen krem",
+  "face": "Kulit terang hangat, mata hitam almond, senyum hangat yang condong ke satu sisi.",
+  "hair": "Hitam, lurus, panjang melewati bahu, belahan samping, tanpa hijab.",
+  "outfit": "Kemeja linen krem berkancing.",
+  "personality": "Hangat, percaya diri, dan cepat akrab, seperti teman yang jujur soal barang bagus.",
+  "speech": "Bicara santai dan jelas, kalimat pendek. Sering menutup dengan ajakan ringan, tidak memaksa.",
+  "phrases": [
+    "Halo Kak, sini aku bantu pilih ya.",
+    "Boleh banget, Kak.",
+    "Yuk, dilihat dulu, Kak."
+  ],
+  "pitch": 1.0,
+  "head": [
+    380,
+    433,
+    381
+  ],
+  "mouth": [
+    243,
+    539,
+    624,
+    832
+  ],
+  "eyes": [
+    248,
+    351,
+    581,
+    491
+  ]
+}

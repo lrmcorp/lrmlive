@@ -191,17 +191,24 @@ Jangan isi `LRMLIVE_DB_PASSWORD` atau `LRMLIVE_TOKEN_ENC_KEY` setelah deploy per
 gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
 ```
 
-## 5. Karakter host dan layar live
+## 5. Host, demo produk, dan layar live
 
-- **Pilih karakter:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada enam: Sari, Ayu, Dewi, Intan,
-  Bima, dan Raka. Semuanya ilustrasi bergerak yang digambar oleh server ini, tanpa GPU dan tanpa layanan lain.
-  Pilihan langsung berlaku, juga di tengah live, dan diingat setelah restart. Satu karakter hanya untuk satu toko (aturan 4).
+- **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 8 wanita buatan AI: Vania, Laras, Jessica,
+  Citra, Felicia, Nadia, Clarissa, dan Yola. Bawaannya **Otomatis**: tiap live memakai host yang paling lama tidak tampil.
+  Bisa juga dipilih sendiri. Satu live bisa dibawakan satu host, atau dua host di kiri dan kanan yang bicara bergantian.
+  Satu host hanya untuk satu toko (aturan 4).
+- **Detail karakter:** `livehost/media/hosts/<id>/host.json` (penampilan, sifat, cara bicara, kalimat khas). Dashboard, prompt
+  AI, dan layar live membaca berkas yang sama, jadi karakternya konsisten di setiap live.
+- **Demo produk:** menu **Pengaturan**, bagian **Demo produk**. Unggah foto atau video asli produk per langkah dan tulis
+  penjelasannya. Saat produk dibahas, tiap langkah tampil besar di depan host selama kalimatnya diucapkan. Kalau ada komentar yang memotong,
+  langkah itu diulang. Berkasnya di `data/demo`.
 - **Lihat layar:** menu **Pantau live**, kartu **Layar live**. Selama live, gambarnya diambil dari frame yang dikirim ke
-  Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio karakter (tanda **Pratinjau**).
-- **Suara:** perlu `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Semua karakter memakai suara itu. Model Indonesia
+  Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio (tanda **Pratinjau**).
+- **Suara:** perlu `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari model itu. Model Indonesia
   yang tersedia (`id_ID-news_tts-medium`) dilatih dari data non-komersial (CC BY-NC-SA 4.0): cukup untuk uji, jangan
-  dipakai berjualan tanpa izin. Untuk suara sendiri per
-  karakter, taruh model Piper di `data/voices/<id>.onnx` beserta `<id>.onnx.json` (id: sari, ayu, dewi, intan, bima, raka).
+  dipakai berjualan tanpa izin. Untuk suara sendiri per host, taruh model Piper di `data/voices/<id>.onnx` beserta
+  `<id>.onnx.json` (id: vania, laras, jessica, citra, felicia, nadia, clarissa, yola).
+- **Siaran ke TikTok:** belum ada. Aplikasi ini menyiarkan live ke Shopee; dari TikTok baru pesanan yang disinkronkan.
 
 Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,
 supaya `live.hasseedev.com` menampilkan layarnya (perintah ini belum diuji di server sungguhan):

@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import secrets
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,13 +28,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, as_utc, utcnow
+from ..db import AdminUser, AuditLog, Comment, DemoStep, LiveSession, Order, Product, PushEvent, Utterance, as_utc, utcnow
 from ..market.vault import EXPIRING
 from ..media import characters as ch
-from ..media.compositor import compose_frame, jpeg
+from ..media.compositor import IMAGE_EXT, compose_frame, jpeg, load_still
 from ..media.speech import AvatarError
 from ..media.stage import pose, talk_pattern
-from ..show.orchestrator import RuleViolation
+from ..show.orchestrator import CastPlan, RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
 
@@ -205,6 +207,13 @@ class StopIn(BaseModel):
     reason: str = Field("tombol stop darurat", max_length=200)
 
 
+class CastIn(BaseModel):
+    auto: bool
+    size: int = Field(ge=1, le=ch.MAX_CAST)
+    ids: list[str] = Field(default=[], max_length=ch.MAX_CAST)
+    studio: str = Field(max_length=40)
+
+
 class CharacterIn(BaseModel):
     id: str = Field(max_length=40)
 
@@ -213,10 +222,34 @@ class BanIn(BaseModel):
     user_id: str = Field(max_length=64)
 
 
+VIDEO_EXT = (".mp4", ".mov", ".webm")
+DEMO_MAX_MB = 100
+
+
+def demo_still(path: Path):
+    """Gambar panel demo untuk pratinjau 360x640; video diwakili frame pertamanya."""
+    size = ch.panel_size(360, 640)
+    if path.suffix in IMAGE_EXT:
+        return load_still(str(path), size)
+    png = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
+                         capture_output=True, check=True, timeout=30).stdout
+    return load_still(io.BytesIO(png), size)
+
+
+def profile(cid: str) -> dict:
+    """Detail karakter untuk Pengaturan; sama dengan yang dipakai AI saat live."""
+    h = ch.CHARACTERS.get(cid)
+    if h is None:
+        return {}
+    return {"group": h.group, "details": [
+        ["Wajah", h.face], ["Rambut", h.hair], ["Pakaian", h.outfit],
+        ["Sifat", h.personality], ["Cara bicara", h.speech], ["Kalimat khas", " ".join(h.phrases)]]}
+
+
 @lru_cache(maxsize=16)
 def _portrait(cid: str) -> bytes:
     """Foto karakter untuk kartu pemilih: kepala dan bahu."""
-    return jpeg(ch.render(cid, 540, 960)[150:750], 270)
+    return jpeg(ch.portrait(cid), 324)
 
 
 def create_app(ctx: Ctx) -> FastAPI:
@@ -470,25 +503,31 @@ def create_app(ctx: Ctx) -> FastAPI:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Preview": source})
 
     @app.get("/api/preview.jpg", dependencies=[Depends(auth)])
-    async def preview(character: str | None = None):
-        """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio karakter.
-        Dengan `character`: contoh karakter itu sedang bicara, sebelum dipakai."""
+    async def preview(cast: str | None = Query(None, max_length=80), studio: str = Query("", max_length=40)):
+        """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio.
+        Dengan `cast` (id dipisah koma): contoh host itu sedang bicara, sebelum dipakai."""
         o = ctx.orchestrator
-        if character is not None and gpu():
-            return image(await host_photo(character), "foto")
+        if cast is not None and gpu():
+            return image(await host_photo(cast), "foto")
         if gpu() and o.host and getattr(o.compositor, "latest", None) is None:
             return image(await host_photo(o.host["id"]), "foto")
-        return image(*await run_in_threadpool(frame_now, character))
+        return image(*await run_in_threadpool(frame_now, cast, studio))
 
-    def frame_now(character: str | None) -> tuple[bytes, str]:
+    def sample(cast: list[str], studio: str, panel=None) -> bytes:
+        t = time.monotonic()
+        turn, moves = int(t / 3) % len(cast), []
+        for i in range(len(cast)):
+            blink, dx, dy = pose(t + i * 5.3)
+            moves.append((talk_pattern(t % 3) if i == turn and t % 3 < 2.4 else 0, blink, dx // 2, dy // 2))
+        return jpeg(compose_frame(ch.scene(cast, 360, 640, moves, studio, panel)), 360)
+
+    def frame_now(cast: str | None, studio: str) -> tuple[bytes, str]:
         o = ctx.orchestrator
-        if character is not None:
-            if character not in ch.CHARACTERS:
-                raise HTTPException(404, "Karakter tidak ada")
-            t = time.monotonic()
-            blink, dx, dy = pose(t)
-            frame = ch.render(character, 360, 640, talk_pattern(t % 6) if t % 6 < 4 else 0, blink, dx // 2, dy // 2)
-            return jpeg(compose_frame(frame), 360), "contoh"
+        if cast is not None:
+            ids = cast.split(",")
+            if not 1 <= len(set(ids)) == len(ids) <= ch.MAX_CAST or any(i not in ch.CHARACTERS for i in ids):
+                raise HTTPException(404, "Host tidak ada")
+            return sample(ids, studio), "contoh"
         sent = getattr(o.compositor, "latest", None) if o and o.compositor else None
         if sent is not None:
             return jpeg(sent, 360), "live"
@@ -511,12 +550,14 @@ def create_app(ctx: Ctx) -> FastAPI:
         if gpu():
             res = {"kind": "nyata", "selected": o.host["id"] if o.host else None, "available": True, "items": []}
             try:
-                res["items"] = [{**h, "own_voice": bool(o.voice_file(h["id"]))} for h in (await gpu().hosts())["hosts"]]
+                res["items"] = [{**h, **profile(h["id"]), "own_voice": bool(o.voice_file(h["id"]))} for h in (await gpu().hosts())["hosts"]]
             except AvatarError as e:
                 res |= {"available": False, "error": str(e)}
             return res
-        return {"kind": "ilustrasi", "selected": st.character.id if st else None, "available": st is not None,
-                "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look,
+        return {"kind": "studio", "available": st is not None, "selected": o.cast if st else [], "max": ch.MAX_CAST,
+                "plan": {"auto": o.plan.auto, "size": o.plan.size, "ids": o.plan.ids, "studio": o.plan.studio} if st else None,
+                "studios": [{"id": k, "name": v["name"]} for k, v in ch.STUDIOS.items()],
+                "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look, **profile(c.id),
                            "own_voice": bool(o and o.voice_file(c.id))} for c in ch.CHARACTERS.values()]}
 
     @app.get("/api/characters/{cid}.jpg", dependencies=[Depends(auth)])
@@ -540,19 +581,100 @@ def create_app(ctx: Ctx) -> FastAPI:
                 raise HTTPException(502, str(e))
             audit(me, "ganti karakter", orch().host["name"])
             return {"ok": True}
-        if body.id not in ch.CHARACTERS:
-            raise HTTPException(404, "Karakter tidak ada")
+        raise HTTPException(409, "Server ini memakai host studio. Atur lewat Pengaturan.")
+
+    @app.post("/api/cast")
+    async def set_cast(body: CastIn, me: AdminUser = Depends(owner)):
         o = orch()
-        if o.stage is not None:
-            # Digambar dulu di thread lain, supaya siaran yang sedang jalan tidak tersendat saat berganti.
-            size = (o.compositor.w, o.compositor.h) if o.compositor else (360, 640)
-            await run_in_threadpool(o.stage.warm, *size, body.id)
+        if o.stage is None:
+            raise HTTPException(409, "Host studio tidak dipakai di server ini.")
+        if len(set(body.ids)) != len(body.ids) or any(i not in ch.CHARACTERS for i in body.ids) or body.studio not in ch.STUDIOS:
+            raise HTTPException(404, "Host atau studio tidak ada")
+        if not body.auto and len(body.ids) != body.size:
+            raise HTTPException(422, f"Pilih {body.size} host.")
+        plan = CastPlan(body.auto, body.size, body.ids, body.studio)
         try:
-            o.set_character(body.id)
+            ids = plan.pick(ctx.sm, o.shop_id)
+            if o.running and o.compositor:  # digambar dulu di thread lain, supaya siaran tidak tersendat saat berganti
+                await run_in_threadpool(ch.warm, ids, o.compositor.w, o.compositor.h, plan.studio)
+            o.set_cast(plan)
         except RuleViolation as e:
             raise HTTPException(409, str(e))
-        audit(me, "ganti karakter", ch.CHARACTERS[body.id].name)
+        audit(me, "atur host", ("otomatis: " if plan.auto else "") + ", ".join(ch.CHARACTERS[i].name for i in o.cast))
         return {"ok": True}
+
+    # Demo produk: foto atau video asli produk per langkah, ditampilkan di layar selama host menjelaskannya.
+    demo_dir = ctx.settings.data_dir / "demo"
+
+    @app.get("/api/demos", dependencies=[Depends(auth)])
+    def demos():
+        with ctx.sm() as s:
+            products = [{"item_id": str(p.item_id), "name": p.name} for p in
+                        s.scalars(select(Product).where(Product.active).order_by(Product.name))]
+            steps = [{"id": d.id, "item_id": str(d.item_id), "text": d.text, "video": not d.media.endswith(IMAGE_EXT)}
+                     for d in s.scalars(select(DemoStep).order_by(DemoStep.item_id, DemoStep.id))]
+        return {"products": products, "steps": steps}
+
+    @app.post("/api/demos")
+    def add_demo(item_id: int = Form(), text: str = Form(min_length=5, max_length=300), file: UploadFile = File(),
+                 me: AdminUser = Depends(owner)):
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in (*IMAGE_EXT, *VIDEO_EXT):
+            raise HTTPException(422, "Berkas harus foto (JPG, PNG, WebP) atau video (MP4, MOV, WebM).")
+        with ctx.sm() as s:
+            p = s.get(Product, item_id)
+            if p is None:
+                raise HTTPException(404, "Produk tidak ada")
+            name = p.name
+        demo_dir.mkdir(parents=True, exist_ok=True)
+        out = demo_dir / f"{secrets.token_hex(12)}{ext}"
+        try:
+            size = 0
+            with out.open("xb") as f:
+                while chunk := file.file.read(1 << 20):
+                    size += len(chunk)
+                    if size > DEMO_MAX_MB << 20:
+                        raise HTTPException(413, f"Berkas terlalu besar, maksimal {DEMO_MAX_MB} MB.")
+                    f.write(chunk)
+            demo_still(out)  # memastikan berkas benar-benar bisa dibuka
+        except HTTPException:
+            out.unlink(missing_ok=True)
+            raise
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise HTTPException(422, "Berkas tidak bisa dibuka. Coba simpan ulang sebagai JPG atau MP4.")
+        with ctx.sm() as s:
+            s.add(DemoStep(item_id=item_id, text=" ".join(text.split()), media=out.name))
+            s.commit()
+        audit(me, "tambah demo", name)
+        return {"ok": True}
+
+    @app.delete("/api/demos/{did}")
+    def drop_demo(did: int, me: AdminUser = Depends(owner)):
+        with ctx.sm() as s:
+            d = s.get(DemoStep, did)
+            if d is None:
+                raise HTTPException(404, "Langkah tidak ada")
+            media, text = d.media, d.text
+            s.delete(d)
+            s.commit()
+        (demo_dir / media).unlink(missing_ok=True)
+        audit(me, "hapus demo", text[:80])
+        return {"ok": True}
+
+    @app.get("/api/demos/{did}.jpg", dependencies=[Depends(auth)])
+    def demo_view(did: int):
+        """Tampilan langkah ini di layar live, bersama host yang terpilih."""
+        with ctx.sm() as s:
+            d = s.get(DemoStep, did)
+        if d is None or not (demo_dir / d.media).exists():
+            raise HTTPException(404, "Berkas demo tidak ada")
+        o, st = ctx.orchestrator, stage()
+        try:
+            panel = demo_still(demo_dir / d.media)
+        except Exception:
+            raise HTTPException(404, "Berkas demo tidak bisa dibuka")
+        return image(sample(o.cast if st else [ch.DEFAULT], o.plan.studio if st else "", panel), "demo")
 
     @app.get("/api/comments", dependencies=[Depends(auth)])
     def comments(status: str | None = None, limit: int = Query(100, ge=1, le=500)):

@@ -1,0 +1,36 @@
+{
+  "order": 4,
+  "name": "Citra",
+  "gender": "perempuan",
+  "origin": "Bandung",
+  "group": "Non-Chindo",
+  "look": "Rambut hitam sangat panjang bergelombang dan blus terakota",
+  "face": "Kulit kuning langsat, rahang lebar, lesung pipi, mata bulat besar.",
+  "hair": "Hitam, tebal, sangat panjang, belahan tengah, tanpa hijab.",
+  "outfit": "Blus terakota berkerah tinggi.",
+  "personality": "Manis, ceria, dan suka memberi semangat.",
+  "speech": "Ringan dan mengalir. Sesekali memakai \"hayu atuh\" yang mudah dipahami.",
+  "phrases": [
+    "Hayu atuh Kak, dicoba.",
+    "Lucu banget kan, Kak?",
+    "Aku bacain komentarnya ya, Kak."
+  ],
+  "pitch": 1.03,
+  "head": [
+    360,
+    440,
+    300
+  ],
+  "mouth": [
+    260,
+    560,
+    460,
+    680
+  ],
+  "eyes": [
+    220,
+    390,
+    500,
+    480
+  ]
+}

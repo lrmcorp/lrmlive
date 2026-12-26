@@ -1,0 +1,36 @@
+{
+  "order": 8,
+  "name": "Yola",
+  "gender": "perempuan",
+  "origin": "Ambon",
+  "group": "Non-Chindo",
+  "look": "Rambut keriting hitam mengembang dan blus putih",
+  "face": "Kulit cokelat sangat tua, wajah berbentuk hati, mata besar cerah, bibir penuh.",
+  "hair": "Hitam, keriting rapat alami, mengembang sebahu, tanpa hijab.",
+  "outfit": "Blus putih berkerah tinggi dan anting perak kecil.",
+  "personality": "Energik, hangat, dan mudah tertawa.",
+  "speech": "Bersemangat dan ekspresif, tetapi tetap jelas dan sopan.",
+  "phrases": [
+    "Mari Kak, gabung sini!",
+    "Mantap ini, Kak.",
+    "Beta tunjukkan ya, Kak."
+  ],
+  "pitch": 0.98,
+  "head": [
+    360,
+    440,
+    300
+  ],
+  "mouth": [
+    260,
+    560,
+    460,
+    680
+  ],
+  "eyes": [
+    220,
+    390,
+    500,
+    480
+  ]
+}

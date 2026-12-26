@@ -8,7 +8,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from ..kb.store import KnowledgeBase
+from ..kb.store import Fact, KnowledgeBase
 from ..textutil import similarity
 from .llm import LLM, LLMError
 from .prompts import SCRIPT_SCHEMA, STYLE_SCHEMA, STYLE_SYSTEM, script_system
@@ -23,6 +23,7 @@ class ScriptLine:
     fact_ids: list[str] = field(default_factory=list)
     item_id: int | None = None
     kind: str = "script"
+    media: str | None = None  # foto atau video demo yang tampil selama kalimat ini
 
 
 class RepetitionGuard:
@@ -54,8 +55,12 @@ class ScriptEngine:
         self.llm, self.kb, self.guard, self.effort = llm, kb, guard, effort
         self.system = script_system(style)
 
-    async def segment(self, item_id: int | None, segment: str = "detail", attempts: int = 2) -> list[ScriptLine]:
+    async def segment(self, item_id: int | None, segment: str = "detail", attempts: int = 2,
+                      step: str | None = None) -> list[ScriptLine]:
+        """`step`: penjelasan satu langkah demo dari pemilik, menjadi fakta tambahan untuk segment "demo"."""
         pack = self.kb.facts_for_product(item_id) if item_id else self.kb.facts_for_product(-1)
+        if step:
+            pack.facts.append(Fact("demo:langkah", f"Langkah demo yang sedang tampil di layar: {step}"))
         for _ in range(attempts):
             payload = {
                 "task": "script",

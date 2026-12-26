@@ -168,7 +168,10 @@ class Stage:
             # dua host tidak berkedip dan bernapas bersamaan
             blink, dx, dy, lean, tall = pose(now + i * 5.3, self.energy(now) if talks else 0)
             if say is not None and not talks and len(cast) == 2:
-                lean += .012 if i == 0 else -.012  # yang mendengarkan sedikit condong ke rekannya
+                t = now - say.start
+                near = max(0., min(1., t / .7, (say.duration - t) / .7))  # pelan-pelan, tidak melompat
+                near = near * near * (3 - 2 * near)
+                lean += (.012 if i == 0 else -.012) * near  # yang mendengarkan sedikit condong ke rekannya
             moves.append((self.mouth(now) if talks else 0, blink, dx * k, dy * k, lean, tall))
         return ch.scene(cast, w, h, moves, self.studio, panel)
 

@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H = 720, 1280  # kanvas foto host
 MOUTHS = 5  # 0 tertutup .. 4 terbuka lebar
@@ -101,6 +102,38 @@ def _photos(cid: str) -> tuple[Image.Image, Image.Image, Image.Image]:
     return tuple(Image.open(HERE / "hosts" / cid / f"{n}.webp").convert("RGBA") for n in ("cut", "mouth", "blink"))
 
 
+@lru_cache(maxsize=len(CHARACTERS))
+def _half_shut(cid: str) -> Image.Image:
+    """Kelopak setengah turun: kelopak yang tertutup digeser naik, bagian bawah mata tetap terbuka.
+
+    Mencampur foto mata terbuka dan tertutup membuat bola mata berbayang, jadi tidak dipakai.
+    """
+    a = np.asarray(_photos(cid)[2]).astype(np.float32)
+    h, w = a.shape[:2]
+    fw = CHARACTERS[cid].head[2]
+    gray = np.asarray(_photos(cid)[2].convert("L").filter(ImageFilter.GaussianBlur(1.5))).astype(np.float32)
+    out = a.copy()
+    out[..., 3] = 0
+    rows = np.arange(h, dtype=np.float32)
+    for x0, x1 in ((0, w // 2), (w // 2, w)):
+        mass = a[:, x0:x1, 3].sum(0)
+        cx = x0 + (mass * np.arange(x1 - x0)).sum() / mass.sum()
+        col = a[:, int(cx), 3]
+        cy = (col * rows).sum() / col.sum() + fw * .01
+        half = (a[int(cy), x0:x1, 3] > 128).sum() / 3.4  # setengah lebar mata; elips area kelopak 1,7 kali lebih lebar
+        xs = np.arange(x0, x1)
+        band = slice(int(cy - fw * .05), int(cy + fw * .07))
+        inner = np.abs(xs - cx) < half
+        line = band.start + gray[band, x0:x1].argmin(0)  # garis bulu mata pada mata tertutup
+        fit = np.polyval(np.polyfit(xs[inner] - cx, line[inner], 2), np.clip(xs - cx, -half, half))
+        for x, y in zip(xs, fit):
+            up = fw * .034 * max(0., 1 - ((x - cx) / (half * 1.15)) ** 2)
+            for ch in range(3):
+                out[:, x, ch] = np.interp(rows + up, rows, a[:, x, ch])
+            out[:, x, 3] = a[:, x, 3] * np.clip((y - up + fw * .012 - rows) / 2.5, 0, 1)
+    return Image.fromarray(out.round().astype(np.uint8), "RGBA")
+
+
 @lru_cache(maxsize=80)
 def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: int, studio: str):
     """(gambar dengan warna x alpha, titik wajah) pada ukuran keluaran, siap ditempel cepat."""
@@ -110,10 +143,7 @@ def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: int, stu
         x0, y0, x1, y1 = c.mouth
         img.alpha_composite(mouths.crop(((mouth - 1) * (x1 - x0), 0, mouth * (x1 - x0), y1 - y0)), (x0, y0))
     if blink:
-        if blink == 1:  # kelopak setengah jalan, hanya satu frame
-            shut = shut.copy()
-            shut.putalpha(shut.getchannel("A").point(lambda v: v * 11 // 20))
-        img.alpha_composite(shut, c.eyes[:2])
+        img.alpha_composite(_half_shut(cid) if blink == 1 else shut, c.eyes[:2])
     k = face_w * w / c.head[2]
     img = img.resize((round(W * k), round(H * k)), Image.LANCZOS)
     a = np.asarray(img).astype(np.uint16)
@@ -121,8 +151,7 @@ def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: int, stu
     light = np.array(STUDIOS[studio].get("light", [1, 1, 1]), np.float32)  # warna lampu studio ikut jatuh ke host
     a[..., :3] = np.minimum(a[..., :3] * light, 255).astype(np.uint16)
     a[..., :3] = a[..., :3] * alpha // 255
-    # Warna sudah dikali alpha; mode RGBX supaya Pillow memutar keempat kanal apa adanya.
-    return Image.frombuffer("RGBX", img.size, a.astype(np.uint8).tobytes(), "raw", "RGBX", 0, 1), (c.head[0] * k, c.head[1] * k)
+    return a.astype(np.uint8), (c.head[0] * k, c.head[1] * k)
 
 
 @lru_cache(maxsize=4)
@@ -140,21 +169,21 @@ def _studio(sid: str, w: int, h: int) -> tuple[np.ndarray, int]:
     return a.astype(np.uint8), ty
 
 
-def _paste(out: np.ndarray, img: Image.Image, x: float, y: float, bottom: int, lean: float, tall: float) -> None:
+def _paste(out: np.ndarray, img: np.ndarray, x: float, y: float, bottom: int, lean: float, tall: float) -> None:
     """Tempel host. Badan bertumpu di tepi meja: `lean` memiringkan ke samping, `tall` naik turun (napas, anggukan)."""
     w = out.shape[1]
     top = max(0, int(y) - 12)
     pad = int(abs(lean) * (bottom - y)) + 2
-    x0, x1 = max(0, int(x) - pad), min(w, int(x + img.width) + pad + 1)
+    x0, x1 = max(0, int(x) - pad), min(w, int(x + img.shape[1]) + pad + 1)
     if x0 >= x1 or top >= bottom:
         return
     base = bottom - top
     # titik keluaran (u, v) -> titik foto; baris `base` tidak bergerak
-    a = np.asarray(img.transform((x1 - x0, base), Image.AFFINE,
-                                 (1, lean, x0 - x - lean * base, 0, 1 / tall, bottom - y - base / tall), Image.BILINEAR))
-    dst = out[top:bottom, x0:x1]
-    inv = 255 - a[..., 3:4].astype(np.uint16)
-    dst[:] = np.minimum(a[..., :3] + (dst * inv // 255), 255)
+    m = np.array([[1, lean, x0 - x - lean * base], [0, 1 / tall, bottom - y - base / tall]], np.float64)
+    a = cv2.warpAffine(img, m, (x1 - x0, base), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)  # di luar foto: transparan
+    dst = np.ascontiguousarray(out[top:bottom, x0:x1])
+    inv = cv2.cvtColor(255 - a[..., 3], cv2.COLOR_GRAY2BGR)
+    out[top:bottom, x0:x1] = cv2.add(a[..., :3], cv2.multiply(dst, inv, scale=1 / 255))
 
 
 def panel_size(w: int, h: int) -> tuple[int, int]:

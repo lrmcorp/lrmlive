@@ -62,19 +62,22 @@ def foreground(img: np.ndarray, a: np.ndarray, r: int = 45) -> np.ndarray:
     return (f * 255).round().astype(np.uint8)
 
 
-def arms(a: np.ndarray, chin_y: int) -> np.ndarray:
-    """Foto yang memotong lengan diberi tepi lembut yang melebar pelan dari bahu, supaya tidak terpotong di batas gambar."""
-    out = a.copy()
+def arms(a: np.ndarray, chin_y: int) -> tuple[np.ndarray, np.ndarray]:
+    """Lengan yang terpotong batas foto diberi lekuk bahu-siku-pinggang dan bayangan tepi. Hasil: (alpha, terang)."""
+    out, shade = a.copy(), np.ones_like(a)
     for side in (0, 1):
-        s = out[:, ::-1] if side else out
+        s, sh = (out[:, ::-1], shade[:, ::-1]) if side else (out, shade)
         rows = np.where((s[chin_y:, :6].mean(1) > .5))[0]
         if not len(rows):
             continue
-        top = chin_y + rows[0]
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        edge = 14 * np.clip((yy - top + 60) / 160, 0, 1)
+        u = yy - chin_y - rows[0]
+        k = np.clip((u + 90) / 420, 0, 1)
+        edge = 34 * k * k * (3 - 2 * k) + 5 * np.sin(np.clip(u, 0, None) / 95) * k
         s *= np.where(edge > 0, np.clip((xx - edge) / 3, 0, 1), 1)
-    return out
+        d = np.clip((xx - edge) / 60, 0, 1)
+        sh *= 1 - .26 * k * (1 - d) ** 2
+    return out, shade
 
 
 def main() -> None:
@@ -119,8 +122,9 @@ def main() -> None:
         return np.array([[q.x * im.shape[1], q.y * im.shape[0]] for q in found[0]], np.float32)
 
     lm = marks(img)
-    alpha = arms(matte(img, a.matte, a.busy), int(lm[CHIN][1]))
+    alpha, shade = arms(matte(img, a.matte, a.busy), int(lm[CHIN][1]))
     fg = foreground(img, alpha)
+    fg = (fg * shade[..., None]).astype(fg.dtype)
 
     # Bentuk mulut dari MuseTalk
     chin, mid = lm[CHIN][1], lm[BRIDGE][1]

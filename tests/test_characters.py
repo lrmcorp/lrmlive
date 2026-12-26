@@ -385,3 +385,15 @@ def test_body_moves_smoothly_and_stays_on_table():
     assert diff[:ty // 2].max() > 40 and diff[ty:].max() == 0
     poses = [pose(t / 25, .6) for t in range(500)]
     assert max(abs(p[3] - q[3]) for p, q in zip(poses, poses[1:])) < .004
+
+
+@pytest.mark.parametrize("cid", list(ch.CHARACTERS))
+def test_half_blink_is_a_lowered_lid_not_a_blend(cid):
+    """Setengah kedip: bagian atas mata sudah kelopak, bagian bawahnya masih mata terbuka utuh (tidak berbayang)."""
+    full, half = (np.asarray(im).astype(int) for im in (ch._photos(cid)[2], ch._half_shut(cid)))
+    h, w = half.shape[:2]
+    for x in (w // 5, w - w // 5):
+        col = half[:, x, 3]
+        assert col[: h // 2].max() > 200  # kelopak menutup bagian atas
+        assert col[int(h * .72):].max() == 0 and full[int(h * .72), x, 3] > 0  # bawah tidak disentuh
+        assert ((col > 40) & (col < 200)).sum() < h * .4  # tepi tegas, bukan campuran

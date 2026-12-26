@@ -34,6 +34,7 @@ services:
       DASHBOARD_HOST: 0.0.0.0
       AVATAR_STREAM_URL: rtmp://relay:1935/live/avatar
       LIVETALKING_URL: http://livetalking:8010
+      LIVETALKING_CONTROL_URL: http://livetalking:8011
       SHOPEE_PARTNER_KEY_FILE: /run/secrets/shopee_partner_key
       TOKEN_ENC_KEY_FILE: /run/secrets/token_enc_key
       ADMIN_PASSWORD_HASH_FILE: /run/secrets/admin_password_hash
@@ -63,15 +64,20 @@ services:
     restart: unless-stopped
 
   # Avatar open source (github.com/lipku/LiveTalking, Apache-2.0). Butuh GPU NVIDIA.
-  # Bangun image dari repo LiveTalking sesuai README-nya; output RTMP ke rtmp://relay:1935/live/avatar.
+  # Tidak ada port yang dibuka: LiveTalking tidak punya login. Cara pakai: DEPLOY.md bagian 6.
   livetalking:
     profiles: [avatar]
-    image: livetalking:local
+    build: {context: ./livetalking}
+    environment:
+      PUSH_URL: rtmp://relay:1935/live/avatar
     deploy:
       resources:
         reservations:
           devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
-    volumes: [../data/avatar:/app/data/avatars]
+    volumes:
+      - ../data/avatar:/app/data/avatars
+      - ../data/avatar-models:/app/models
+    depends_on: [relay]
     restart: unless-stopped
 
 networks:

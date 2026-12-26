@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -29,6 +30,7 @@ from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Ut
 from ..market.vault import EXPIRING
 from ..media import characters as ch
 from ..media.compositor import compose_frame, jpeg
+from ..media.speech import AvatarError
 from ..media.stage import pose, talk_pattern
 from ..show.orchestrator import RuleViolation
 from ..reports import compare, hours_csv, session_report
@@ -468,9 +470,17 @@ def create_app(ctx: Ctx) -> FastAPI:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Preview": source})
 
     @app.get("/api/preview.jpg", dependencies=[Depends(auth)])
-    def preview(character: str | None = None):
+    async def preview(character: str | None = None):
         """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio karakter.
         Dengan `character`: contoh karakter itu sedang bicara, sebelum dipakai."""
+        o = ctx.orchestrator
+        if character is not None and gpu():
+            return image(await host_photo(character), "foto")
+        if gpu() and o.host and getattr(o.compositor, "latest", None) is None:
+            return image(await host_photo(o.host["id"]), "foto")
+        return image(*await run_in_threadpool(frame_now, character))
+
+    def frame_now(character: str | None) -> tuple[bytes, str]:
         o = ctx.orchestrator
         if character is not None:
             if character not in ch.CHARACTERS:
@@ -478,29 +488,58 @@ def create_app(ctx: Ctx) -> FastAPI:
             t = time.monotonic()
             blink, dx, dy = pose(t)
             frame = ch.render(character, 360, 640, talk_pattern(t % 6) if t % 6 < 4 else 0, blink, dx // 2, dy // 2)
-            return image(jpeg(compose_frame(frame), 360), "contoh")
+            return jpeg(compose_frame(frame), 360), "contoh"
         sent = getattr(o.compositor, "latest", None) if o and o.compositor else None
         if sent is not None:
-            return image(jpeg(sent, 360), "live")
+            return jpeg(sent, 360), "live"
         if stage() is None:
             raise HTTPException(404, "Gambar baru ada setelah live berjalan.")
-        return image(jpeg(compose_frame(stage().image(360, 640)), 360), "studio")
+        return jpeg(compose_frame(stage().image(360, 640)), 360), "studio"
+
+    def gpu():
+        return ctx.orchestrator.gpu if ctx.orchestrator else None
+
+    async def host_photo(cid: str) -> bytes:
+        data = await gpu().photo(cid) if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,38}", cid) else None
+        if data is None:
+            raise HTTPException(404, "Foto host belum bisa dimuat.")
+        return data
 
     @app.get("/api/characters", dependencies=[Depends(auth)])
-    def characters():
+    async def characters():
         st, o = stage(), ctx.orchestrator
-        return {"selected": st.character.id if st else None, "available": st is not None,
+        if gpu():
+            res = {"kind": "nyata", "selected": o.host["id"] if o.host else None, "available": True, "items": []}
+            try:
+                res["items"] = [{**h, "own_voice": bool(o.voice_file(h["id"]))} for h in (await gpu().hosts())["hosts"]]
+            except AvatarError as e:
+                res |= {"available": False, "error": str(e)}
+            return res
+        return {"kind": "ilustrasi", "selected": st.character.id if st else None, "available": st is not None,
                 "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look,
                            "own_voice": bool(o and o.voice_file(c.id))} for c in ch.CHARACTERS.values()]}
 
     @app.get("/api/characters/{cid}.jpg", dependencies=[Depends(auth)])
-    def character_photo(cid: str):
+    async def character_photo(cid: str):
+        if gpu():
+            return Response(await host_photo(cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
         if cid not in ch.CHARACTERS:
             raise HTTPException(404, "Karakter tidak ada")
-        return Response(_portrait(cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+        return Response(await run_in_threadpool(_portrait, cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.post("/api/character")
     async def pick_character(body: CharacterIn, me: AdminUser = Depends(owner)):
+        if gpu():
+            try:
+                await orch().set_host(body.id)
+            except KeyError:
+                raise HTTPException(404, "Host tidak ada")
+            except RuleViolation as e:
+                raise HTTPException(409, str(e))
+            except AvatarError as e:
+                raise HTTPException(502, str(e))
+            audit(me, "ganti karakter", orch().host["name"])
+            return {"ok": True}
         if body.id not in ch.CHARACTERS:
             raise HTTPException(404, "Karakter tidak ada")
         o = orch()

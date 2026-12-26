@@ -39,6 +39,7 @@ Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm cla
 | `livehost/dashboard/` | Pantau, komentar tak terjawab, ambil alih, stop darurat, log ucapan + fakta, laporan | Komponen 5 |
 | `livehost/reports.py` | GMV per jam, konversi, tonton, komentar terjawab, latensi; AI vs manusia | Komponen 6 |
 | `tools/bench_speech.py` | Ukur latensi dan dengar logat TTS/avatar | Tahap 1 |
+| `deploy/livetalking/` | Host realistis di mesin GPU: LiveTalking, pengatur host, pembuat host dari foto/video | Aturan 4 & 5 |
 | `deploy/` | Docker Compose untuk satu VPS GPU, rahasia lewat file | Aturan 7 |
 
 ### Aturan wajib di kode

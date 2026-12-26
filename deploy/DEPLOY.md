@@ -198,7 +198,9 @@ gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
   Pilihan langsung berlaku, juga di tengah live, dan diingat setelah restart. Satu karakter hanya untuk satu toko (aturan 4).
 - **Lihat layar:** menu **Pantau live**, kartu **Layar live**. Selama live, gambarnya diambil dari frame yang dikirim ke
   Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio karakter (tanda **Pratinjau**).
-- **Suara:** perlu `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Semua karakter memakai suara itu. Untuk suara sendiri per
+- **Suara:** perlu `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Semua karakter memakai suara itu. Model Indonesia
+  yang tersedia (`id_ID-news_tts-medium`) dilatih dari data non-komersial (CC BY-NC-SA 4.0): cukup untuk uji, jangan
+  dipakai berjualan tanpa izin. Untuk suara sendiri per
   karakter, taruh model Piper di `data/voices/<id>.onnx` beserta `<id>.onnx.json` (id: sari, ayu, dewi, intan, bima, raka).
 
 Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,
@@ -219,3 +221,40 @@ Untuk mengakhiri live, klik **Stop darurat** di dashboard dulu supaya sesi di Sh
 ```bash
 sudo docker stop -t 30 lrmlive-live; sudo docker compose -f deploy/docker-compose.yml up -d app
 ```
+
+## 6. Host realistis (wajah buatan AI)
+
+Perlu mesin dengan GPU NVIDIA (untuk MuseTalk minimal RTX 3080 Ti; memori GPU 12 GB ke atas) dan NVIDIA Container
+Toolkit. Server `live.hasseedev.com` sekarang tidak punya GPU, jadi seluruh paket lrmlive dijalankan di mesin GPU itu.
+LiveTalking tidak punya login: jangan membuka port 8010 atau 8011 ke publik.
+
+Isi `deploy/.env` di mesin GPU dengan `AVATAR_PROVIDER=livetalking`, lalu dari folder repo:
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar build livetalking
+```
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar run --rm livetalking python download_models.py
+```
+
+Buat host dari foto atau video wajah (taruh berkasnya di `data/avatar/`). Video 5 sampai 12 detik menghasilkan gerak
+kepala alami; dari foto, hanya mulut yang bergerak:
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar run --rm livetalking python make_host.py data/avatars/rani.png --id rani --name Rani --gender perempuan --origin Jakarta --asal ai
+```
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar up -d
+```
+
+Setelah itu pilih host di dashboard, menu **Pengaturan**, bagian **Karakter host**. Penggantian hanya bisa saat live
+tidak berjalan. Suara khusus per host: `data/voices/<id>.onnx`, sama seperti bagian 5.
+
+Aturan wajah (aturan 5): `--asal ai` untuk wajah buatan AI yang tidak meniru siapa pun, `--asal izin-tertulis` untuk
+orang sungguhan yang sudah menandatangani persetujuan. Simpan bukti lisensi atau persetujuannya.
+
+Lisensi: MuseTalk MIT. Data latih pendeteksi titik wajah (dlib 68 titik, dipakai sekali saat membuat host) dibatasi untuk
+penggunaan non-komersial menurut pembuat datanya; minta kejelasan sebelum dipakai komersial. LiveTalking meminta
+namanya tampil di siaran, jadi tulisan kecil "LiveTalking" ada di kiri bawah gambar.

@@ -106,26 +106,35 @@ class NullAvatar:
         return True
 
 
-class LiveTalkingAvatar:
-    """Adapter LiveTalking (github.com/lipku/LiveTalking, Apache-2.0).
+class AvatarError(RuntimeError):
+    pass
 
-    LiveTalking menerima audio lewat HTTP dan mengeluarkan video avatar (RTMP/WebRTC)
-    ke relay lokal; compositor kita membaca video itu. Endpoint yang dipakai:
-      POST /humanaudio  (multipart: file, sessionid)  -> putar audio dengan lip-sync
-      POST /human       (json: {sessionid, type:"echo", text:"", interrupt:true}) -> potong bicara
-    Cocokkan endpoint dengan versi LiveTalking yang dipasang (uji Tahap 1).
+
+class LiveTalkingAvatar:
+    """Host realistis: adapter LiveTalking (github.com/lipku/LiveTalking, Apache-2.0).
+
+    LiveTalking menerima audio lewat HTTP dan mengeluarkan video avatar (RTMP) ke relay lokal; compositor kita
+    membaca video itu. LiveTalking menjawab HTTP 200 juga saat gagal; yang menentukan adalah "code" di isinya.
+    Daftar dan pergantian wajah dilayani deploy/livetalking/host_server.py (`control_url`).
     """
 
-    def __init__(self, base_url: str, session_id: int = 0):
+    def __init__(self, base_url: str, session_id: int = 0, control_url: str = "", transport=None):
         self.base = base_url.rstrip("/")
-        self.sid = session_id
-        self.http = httpx.AsyncClient(timeout=10.0)
+        self.control = control_url.rstrip("/")
+        self.sid = str(session_id)  # LiveTalking menyimpan sesi dengan kunci teks
+        self.http = httpx.AsyncClient(timeout=10.0, transport=transport)
+
+    async def _post(self, path: str, **kw):
+        r = await self.http.post(self.base + path, **kw)
+        r.raise_for_status()
+        d = r.json()
+        if d.get("code") != 0:
+            raise AvatarError(f"LiveTalking menolak {path}: {d.get('msg')}")
+        return d.get("data")
 
     async def speak(self, clip: AudioClip) -> None:
         t0 = time.monotonic()
-        files = {"file": ("say.wav", clip.wav, "audio/wav")}
-        r = await self.http.post(f"{self.base}/humanaudio", data={"sessionid": str(self.sid)}, files=files)
-        r.raise_for_status()
+        await self._post("/humanaudio", data={"sessionid": self.sid}, files={"file": ("say.wav", clip.wav, "audio/wav")})
         # LiveTalking memutar audio secara asinkron; tunggu sampai selesai diucapkan.
         remaining = clip.duration - (time.monotonic() - t0)
         if remaining > 0:
@@ -133,17 +142,40 @@ class LiveTalkingAvatar:
 
     async def interrupt(self) -> None:
         try:
-            await self.http.post(f"{self.base}/human",
-                                 json={"sessionid": self.sid, "type": "echo", "text": "", "interrupt": True})
-        except httpx.HTTPError as e:
+            await self._post("/interrupt_talk", json={"sessionid": self.sid})
+        except (httpx.HTTPError, AvatarError, ValueError) as e:
             log.warning("Gagal interrupt avatar: %s", e)
 
     async def health(self) -> bool:
+        """Sesi avatar sudah terbentuk (wajah dan model selesai dimuat), bukan sekadar server menyala."""
         try:
-            r = await self.http.get(self.base + "/", timeout=3.0)
-            return r.status_code < 500
-        except httpx.HTTPError:
+            await self._post("/is_speaking", json={"sessionid": self.sid}, timeout=3.0)
+            return True
+        except (httpx.HTTPError, AvatarError, ValueError):
             return False
+
+    async def hosts(self) -> dict:
+        """{"active": id, "hosts": [{id, name, gender, origin, look}]}"""
+        try:
+            r = await self.http.get(self.control + "/hosts", timeout=4.0)
+            r.raise_for_status()
+            return r.json()
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+            raise AvatarError("Mesin GPU (LiveTalking) belum bisa dihubungi.") from e
+
+    async def photo(self, cid: str) -> bytes | None:
+        try:
+            r = await self.http.get(f"{self.control}/hosts/{cid}.jpg", timeout=4.0)
+        except (httpx.HTTPError, httpx.InvalidURL):
+            return None
+        return r.content if r.status_code == 200 else None
+
+    async def select(self, cid: str) -> None:
+        try:
+            r = await self.http.post(self.control + "/active", json={"id": cid}, timeout=20.0)
+            r.raise_for_status()
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            raise AvatarError("LiveTalking gagal mengganti host.") from e
 
 
 class Speaker:

@@ -65,11 +65,11 @@ def get_character(cid: str | None) -> Character:
     return CHARACTERS.get(cid or "", CHARACTERS[DEFAULT])
 
 
-def persona(c: Character) -> str:
+def persona(c) -> str:
     """Tambahan prompt. Aturan wajib tetap di atasnya; ini hanya mengubah nama dan nada."""
     return (f"\nKARAKTER YANG DIBAWAKAN:\n- Namamu {c.name}, karakter host AI dari {c.origin}. "
             "Tetap jujur bahwa kamu AI kalau ditanya.\n"
-            f"- {c.style}\n- Jangan menirukan logat secara berlebihan atau menjadikan daerah bahan lelucon.\n")
+            f"- {getattr(c, 'style', '') or 'Ramah, sopan, dan bersemangat, dengan bahasa Indonesia sehari-hari.'}\n- Jangan menirukan logat secara berlebihan atau menjadikan daerah bahan lelucon.\n")
 
 
 # ---- alat gambar ----

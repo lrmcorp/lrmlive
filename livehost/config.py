@@ -85,6 +85,7 @@ class Settings:
     piper_model: str = field(default_factory=lambda: _env("PIPER_MODEL", "") or "")
     avatar_provider: str = field(default_factory=lambda: _env("AVATAR_PROVIDER", "builtin"))  # builtin | livetalking | null
     livetalking_url: str = field(default_factory=lambda: _env("LIVETALKING_URL", "http://127.0.0.1:8010"))
+    livetalking_control_url: str = field(default_factory=lambda: _env("LIVETALKING_CONTROL_URL", "http://127.0.0.1:8011"))
     livetalking_session: int = field(default_factory=lambda: _int("LIVETALKING_SESSION", 0))
     # Aturan 4: satu avatar hanya untuk satu akun toko.
     avatar_id: str = field(default_factory=lambda: _env("AVATAR_ID", "avatar-sintetis-01"))

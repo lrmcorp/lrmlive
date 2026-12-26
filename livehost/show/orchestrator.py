@@ -13,11 +13,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import itertools
+import json
 import logging
 import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+
 from sqlalchemy import select
 
 from ..brain.replies import ReplyEngine, ReplyResult, escalation_line
@@ -75,6 +78,10 @@ def saved_character(sm) -> str:
     with sm() as s:
         row = s.get(AppSetting, "character")
         return get_character(row.value if row else DEFAULT).id
+
+
+def binding_id(host_id: str) -> str:
+    return f"nyata:{host_id}"[:64]
 
 
 class EventBus:
@@ -135,8 +142,15 @@ class Orchestrator:
         # Karakter bawaan hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
         self.stage = speaker.avatar if hasattr(speaker.avatar, "set_character") else None
         self._style_base = (replies.system, script.system)
+        self.gpu = speaker.avatar if hasattr(speaker.avatar, "hosts") else None
+        self.host: dict | None = None  # host realistis yang dipilih: id, name, gender, origin, look
         if self.stage is not None:
             self._apply_character(saved_character(sm))
+        elif self.gpu is not None:
+            with sm() as s:
+                row = s.get(AppSetting, "real_host")
+            if row:
+                self._apply_host(json.loads(row.value))
         self._tasks: list[asyncio.Task] = []
         self._answers: set[asyncio.Task] = set()  # disimpan supaya tugas yang berjalan tidak dibuang garbage collector
         self._refill: asyncio.Task | None = None
@@ -176,7 +190,7 @@ class Orchestrator:
     def set_character(self, cid: str) -> None:
         """Pilih karakter. Berlaku langsung, juga saat live, dan diingat setelah restart."""
         if self.stage is None:
-            raise RuleViolation("Avatar sekarang memakai LiveTalking; gantilah avatarnya di server LiveTalking.")
+            raise RuleViolation("Karakter ilustrasi tidak dipakai di server ini.")
         if self.shop_id:
             choose_avatar(self.sm, cid, self.shop_id)
         with self.sm() as s:
@@ -184,6 +198,45 @@ class Orchestrator:
             s.commit()
         self._apply_character(cid)
         self.bus.publish({"type": "character", "id": cid, "name": get_character(cid).name})
+
+    def _apply_host(self, host: dict) -> None:
+        self.host = host
+        c = SimpleNamespace(**host)
+        self.replies.system, self.script.system = (x + persona(c) for x in self._style_base)
+        if hasattr(self.speaker.tts, "use_voice"):
+            v = self.voice_file(host["id"])
+            self.speaker.tts.use_voice(str(v) if v else None)
+
+    async def set_host(self, cid: str) -> None:
+        """Pilih host realistis. LiveTalking harus dinyalakan ulang untuk ini, jadi tidak bisa di tengah live."""
+        if self.running or self.shopee_session_id and not self.stop_reason:
+            raise RuleViolation("Host realistis tidak bisa diganti di tengah live. Akhiri live dulu.")
+        host = next((h for h in (await self.gpu.hosts())["hosts"] if h["id"] == cid), None)
+        if host is None:
+            raise KeyError(cid)
+        if self.shop_id:
+            choose_avatar(self.sm, binding_id(cid), self.shop_id)
+        await self.gpu.select(cid)
+        with self.sm() as s:
+            s.merge(AppSetting(key="real_host", value=json.dumps(host, ensure_ascii=False), updated_at=utcnow()))
+            s.commit()
+        self._apply_host(host)
+        self.bus.publish({"type": "character", "id": cid, "name": host["name"]})
+
+    async def _ready_host(self, shop_id: int) -> None:
+        """Pastikan mesin GPU menayangkan wajah yang dipilih dan siap bicara sebelum sesi Shopee dibuat."""
+        if self.host is None:
+            raise RuleViolation("Pilih host dulu di dashboard, menu Pengaturan.")
+        choose_avatar(self.sm, binding_id(self.host["id"]), shop_id)
+        if (await self.gpu.hosts()).get("active") != self.host["id"]:
+            await self.gpu.select(self.host["id"])
+        for _ in range(self.HOST_WAIT_SEC):
+            if await self.gpu.health():
+                return
+            await asyncio.sleep(1)
+        raise RuntimeError("LiveTalking belum siap. Periksa log container livetalking.")
+
+    HOST_WAIT_SEC = 180  # memuat model dan ratusan frame wajah
 
     def activity(self) -> dict:
         """Apa yang sedang dikerjakan AI, untuk layar pantau. Hanya membaca memori; panggil dari event loop."""
@@ -201,6 +254,8 @@ class Orchestrator:
         shop_id = self.shop_id
         if self.stage is not None:
             choose_avatar(self.sm, self.stage.character.id, shop_id)
+        elif self.gpu is not None:
+            await self._ready_host(shop_id)
         else:
             ensure_avatar_binding(self.sm, self.s.avatar_id, shop_id)
         is_test = self.s.is_test_live  # aturan 6

@@ -1643,7 +1643,7 @@ async function startShop() {
 
 // Layar live: gambar diambil satu per satu, frame berikutnya baru diminta setelah yang ini tampil. Koneksi lambat jadi
 // lebih jarang, bukan menumpuk. Berhenti sendiri saat tab atau halamannya tidak terlihat.
-const PV = {live: ["Sedang tayang", "bad"], studio: ["Pratinjau", "info"]};
+const PV = {live: ["Sedang tayang", "bad"], studio: ["Pratinjau", "info"], foto: ["Foto host", "info"]};
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function previewLoop(img, msg, url, visible, onSource) {
   for (;;) {
@@ -1658,7 +1658,9 @@ async function previewLoop(img, msg, url, visible, onSource) {
       await img.decode().catch(() => {});
       img.hidden = false; msg.hidden = true;
       if (old) URL.revokeObjectURL(old);
-      onSource?.(r.headers.get("x-preview"));
+      const src2 = r.headers.get("x-preview");
+      if (src2 === "foto") pause = 1500;  // gambar diam, tidak perlu diminta terus
+      onSource?.(src2);
     } catch (e) {
       img.hidden = true; msg.hidden = false; pause = 3000;
       msg.textContent = e instanceof TypeError ? "Server tidak bisa dihubungi." : e.message;
@@ -1710,8 +1712,8 @@ async function pollNow() {
 function showChar() {
   const c = ui.chars?.items.find((x) => x.id === ui.charPick); if (!c) return;
   const used = ui.chars.selected === c.id, owner = ui.me?.role === "pemilik";
-  $("chDesc").textContent = `${c.name}, ${c.gender}, ${c.origin}. ${c.look}.`;
-  $("chImg").alt = `Contoh ${c.name} sedang bicara`;
+  $("chDesc").textContent = [c.name, c.gender, c.origin].filter(Boolean).join(", ") + "." + (c.look ? ` ${c.look}.` : "");
+  $("chImg").alt = ui.chars.kind === "nyata" ? `Foto ${c.name}` : `Contoh ${c.name} sedang bicara`;
   $("chSave").disabled = used || !owner || !ui.chars.available;
   $("chSave").querySelector("span").textContent = used ? `${c.name} sedang dipakai` : `Pakai ${c.name}`;
 }
@@ -1720,15 +1722,18 @@ async function loadChars() {
   try { r = await api("/api/characters"); }
   catch (e) { if (e.status !== 401) $("chNote").textContent = "Gagal memuat karakter: " + e.message; return; }
   ui.chars = r;
-  if (!r.items.some((c) => c.id === ui.charPick)) ui.charPick = r.selected || r.items[0].id;
-  $("chNow").textContent = r.selected ? "Dipakai: " + r.items.find((c) => c.id === r.selected).name : "";
+  if (!r.items.some((c) => c.id === ui.charPick)) ui.charPick = r.items.find((c) => c.id === r.selected)?.id || r.items[0]?.id;
+  const used = r.items.find((c) => c.id === r.selected);
+  $("chNow").textContent = used ? "Dipakai: " + used.name : "";
+  if (!r.items.length) { $("chImg").hidden = true; $("chMsg").hidden = false; $("chMsg").textContent = "Belum ada host."; $("chSave").disabled = true; }
   $("chars").replaceChildren($("chars").querySelector("legend"), ...r.items.map((c) => el("label", {class: "char"},
     el("input", {type: "radio", name: "character", value: c.id, checked: c.id === ui.charPick}),
     el("img", {src: `/api/characters/${c.id}.jpg`, alt: "", width: 270, height: 300, loading: "lazy"}),
     c.id === r.selected ? el("em", {class: "status ok", style: "font-style:normal", textContent: "dipakai"}) : null,
     el("span", {}, el("b", {textContent: c.name}), el("small", {class: "note", textContent: c.origin})))));
   const own = r.items.some((c) => c.own_voice);
-  $("chNote").textContent = !r.available ? "Server ini memakai avatar LiveTalking. Ganti karakternya di server LiveTalking."
+  $("chNote").textContent = !r.available ? (r.error || "Server ini berjalan tanpa avatar.") + (r.kind === "nyata" ? " Nyalakan dulu mesin GPU (deploy/DEPLOY.md bagian 6)." : "")
+    : r.kind === "nyata" ? (r.items.length ? "Host realistis buatan AI. Hanya bisa diganti saat live tidak berjalan; setelah diganti, tunggu sekitar satu menit sebelum live." : "Belum ada host realistis. Buat dari foto atau video wajah buatan AI (deploy/DEPLOY.md bagian 6).")
     : (ui.me?.role === "pemilik" ? "" : "Hanya akun Pemilik yang bisa mengganti karakter. ")
       + "Contoh di sini tanpa suara. " + (own ? "Karakter tanpa file suara sendiri memakai suara bawaan." : "Semua karakter memakai suara bawaan yang sama sampai file suara masing-masing dipasang di server.");
   showChar();

@@ -24,7 +24,7 @@ Lima halaman, dipilih lewat alamat (`#live`, `#pesanan`, `#laporan`, `#pengatura
 | Pantau live | 4 angka, layar live (gambar yang sedang tayang, yang sedang diucapkan AI, yang disiapkan, dan yang berikutnya), antrean admin (kolom kiri yang lebih lebar), ambil alih suara, komentar masuk, log ucapan AI |
 | Audit pesanan | papan toko per platform (jumlah pesanan, tanda merah perlu dikirim), filter periode, toko dan status, cari, daftar pesanan, rekap per kode barang (pembeli, pcs, karton, nominal), isi per karton, unduh CSV |
 | Laporan | ringkasan sesi dan tabel per jam, unduh CSV |
-| Pengaturan | toko terhubung (hubungkan, sinkron, putuskan), karakter host (6 karakter Indonesia, contoh bergerak), alamat callback untuk Shopee dan TikTok |
+| Pengaturan | toko terhubung (hubungkan, sinkron, putuskan), karakter host (6 karakter Indonesia bergerak, atau host realistis kalau server memakai LiveTalking), alamat callback untuk Shopee dan TikTok |
 | Akun | akun sendiri (ganti password, keluar); untuk pemilik juga daftar pengguna dan aktivitas admin |
 
 Tiga keadaan tata letak:

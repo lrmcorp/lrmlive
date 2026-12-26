@@ -80,6 +80,12 @@ def load_style(s: Settings) -> str:
     return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
+def make_avatar(s: Settings):
+    if s.avatar_provider == "livetalking":
+        return LiveTalkingAvatar(s.livetalking_url, s.livetalking_session, s.livetalking_control_url)
+    return Stage() if s.avatar_provider == "builtin" else NullAvatar()
+
+
 def build(s: Settings, sm, live, llm, tts, avatar, compositor=None, kb_job=None) -> tuple[Orchestrator, EventBus]:
     kb = KnowledgeBase(sm, s.kb_max_age_sec)
     style = load_style(s)
@@ -159,8 +165,7 @@ async def cmd_run(args) -> None:
         raise SystemExit(f"Sinkron KB gagal, live tidak dimulai: {kb_job.last_error}")
 
     tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
-    avatar = LiveTalkingAvatar(s.livetalking_url, s.livetalking_session) if s.avatar_provider == "livetalking" \
-        else Stage() if s.avatar_provider == "builtin" else NullAvatar()
+    avatar = make_avatar(s)
     if isinstance(tts, NullTTS):
         log.warning("TTS_PROVIDER belum diisi: live akan berjalan TANPA SUARA. Isi TTS_PROVIDER=piper dan PIPER_MODEL.")
     # Aturan 2: label "AI" hanya ditanam oleh compositor. Tanpa compositor, live sungguhan tidak boleh mulai.
@@ -201,8 +206,7 @@ async def cmd_serve(args) -> None:
     client = shopee.live_client() if shopee else None
     kb_job = KbSyncJob(sm, s, client)
     market = MarketSync(sm, vault, shopee, tiktok, s.order_sync_interval) if (shopee or tiktok) else None
-    orch, bus = build(s, sm, client, make_llm(s), NullTTS(),
-                      NullAvatar() if s.avatar_provider == "livetalking" else Stage(), None, kb_job)
+    orch, bus = build(s, sm, client, make_llm(s), NullTTS(), make_avatar(s), None, kb_job)
     tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, shopee, market, tiktok))]
     if client:
         tasks.append(asyncio.create_task(kb_job.run_forever()))

@@ -31,7 +31,7 @@ EYES = (([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 15
         ([362, 398, 384, 385, 386, 387, 388, 466, 263], [362, 382, 381, 380, 374, 373, 390, 249, 263]))
 
 
-def matte(img: np.ndarray, model: str) -> np.ndarray:
+def matte(img: np.ndarray, model: str, busy: bool = False) -> np.ndarray:
     import onnxruntime as ort
 
     x = cv2.cvtColor(cv2.resize(img, (1024, 1024), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB).astype(np.float32) / 255
@@ -42,9 +42,10 @@ def matte(img: np.ndarray, model: str) -> np.ndarray:
         y = 1 / (1 + np.exp(-y))
     y = cv2.resize(y, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
     y = np.clip((y - .3) / .6, 0, 1)  # buang sisa samar latar lama di tepi rambut
-    k = cv2.getStructuringElement
-    core = cv2.morphologyEx(y, cv2.MORPH_OPEN, k(cv2.MORPH_ELLIPSE, (15, 15)))
-    y = np.minimum(y, cv2.dilate(core, k(cv2.MORPH_ELLIPSE, (5, 5))))  # serpihan rak di balik rambut
+    if busy:  # serpihan benda di balik rambut; jangan dipakai untuk rambut keriting di latar polos
+        k = cv2.getStructuringElement
+        core = cv2.morphologyEx(y, cv2.MORPH_OPEN, k(cv2.MORPH_ELLIPSE, (15, 15)))
+        y = np.minimum(y, cv2.dilate(core, k(cv2.MORPH_ELLIPSE, (5, 5))))
     _, lab, stat, _ = cv2.connectedComponentsWithStats((y > 0).astype(np.uint8))
     return np.where(lab == 1 + stat[1:, cv2.CC_STAT_AREA].argmax(), y, 0).astype(np.float32)
 
@@ -83,6 +84,7 @@ def main() -> None:
     p.add_argument("--closed", type=Path, required=True)
     p.add_argument("--matte", required=True)
     p.add_argument("--voice", required=True)
+    p.add_argument("--busy", action="store_true", help="latar foto ramai: bersihkan tepi rambut lebih keras")
     p.add_argument("--landmarks", required=True)
     p.add_argument("--check", type=Path, help="simpan lembar periksa di folder ini")
     a = p.parse_args()
@@ -117,7 +119,7 @@ def main() -> None:
         return np.array([[q.x * im.shape[1], q.y * im.shape[0]] for q in found[0]], np.float32)
 
     lm = marks(img)
-    alpha = arms(matte(img, a.matte), int(lm[CHIN][1]))
+    alpha = arms(matte(img, a.matte, a.busy), int(lm[CHIN][1]))
     fg = foreground(img, alpha)
 
     # Bentuk mulut dari MuseTalk

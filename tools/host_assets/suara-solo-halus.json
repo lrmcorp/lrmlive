@@ -1,0 +1,12 @@
+{
+  "nama": "Solo halus",
+  "disetujui": "2026-12-27",
+  "model": "VoxCPM2",
+  "contoh": "suara-solo-halus.flac",
+  "teks_contoh": "Halo Kak, selamat datang ya. Ini kuku tempelnya, ringan banget dipakai. Oh iya, ada Kak Rina tanya, tahan berapa hari? Nah, jadi gini, Kak.",
+  "arahan": "Perempuan Jawa usia 23 tahun dari Solo, suara sangat halus, lembut dan kalem, logat Jawa ringan, bicara pelan dan sopan seperti mengobrol dengan teman",
+  "seed": 41,
+  "cfg_value": 2.0,
+  "inference_timesteps": 10,
+  "catatan": "Suara buatan AI dari deskripsi teks, bukan tiruan orang sungguhan."
+}

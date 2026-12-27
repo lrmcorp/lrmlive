@@ -2,6 +2,7 @@
 
   python -m livehost.main demo                 # simulasi lengkap tanpa akun/API (dashboard di :8080)
   python -m livehost.main run --title "..."    # live sungguhan (sesi uji, kecuali izin toko utama lengkap)
+  python -m livehost.main run --platform tiktok --title "..."  # latihan di dashboard sampai izin TikTok dicatat
   python -m livehost.main sync                 # sinkron basis pengetahuan sekali
   python -m livehost.main style-guide data/transcripts/*.txt
   python -m livehost.main report <session_id>
@@ -30,7 +31,8 @@ from .config import Settings, load_settings
 from .db import make_sessionmaker
 from .kb.store import KnowledgeBase
 from .kb.sync import KbSyncJob, seed_demo_kb
-from .media.speech import LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
+from .media.speech import ElevenLabsTTS, LiveTalkingAvatar, NullAvatar, NullTTS, PiperTTS, Speaker
+from .media.stage import Stage
 from .show.orchestrator import EventBus, Orchestrator
 
 log = logging.getLogger("livehost")
@@ -79,6 +81,12 @@ def load_style(s: Settings) -> str:
     return p.read_text(encoding="utf-8") if p.exists() else ""
 
 
+def make_avatar(s: Settings):
+    if s.avatar_provider == "livetalking":
+        return LiveTalkingAvatar(s.livetalking_url, s.livetalking_session, s.livetalking_control_url)
+    return Stage() if s.avatar_provider == "builtin" else NullAvatar()
+
+
 def build(s: Settings, sm, live, llm, tts, avatar, compositor=None, kb_job=None) -> tuple[Orchestrator, EventBus]:
     kb = KnowledgeBase(sm, s.kb_max_age_sec)
     style = load_style(s)
@@ -116,7 +124,7 @@ async def cmd_demo(args) -> None:
     sm = make_sessionmaker(s.database_url)
     seed_demo_kb(sm)
     live = MockLive(comment_rate_per_min=args.rate, time_scale=s.time_scale)
-    orch, bus = build(s, sm, live, make_llm(s, args.llm), NullTTS(), NullAvatar(s.time_scale))
+    orch, bus = build(s, sm, live, make_llm(s, args.llm), NullTTS(), Stage(time_scale=s.time_scale))
     bus_printer = asyncio.create_task(_print_events(bus)) if args.verbose else None
     await orch.start("Demo Host AI", cover_image_url="https://example.invalid/cover.jpg")
     print(f"  Dashboard: http://{s.dashboard_host}:{s.dashboard_port}  (Ctrl+C untuk berhenti)\n")
@@ -145,7 +153,65 @@ async def _print_events(bus) -> None:
             print(f"[{ev['type']:<10}] {who:<12} {ev.get('text', '')}")
 
 
+def make_tts(s: Settings):
+    if s.tts_provider == "elevenlabs":
+        from .media.characters import CHARACTERS, DEFAULT
+
+        if not s.elevenlabs_api_key:
+            raise SystemExit("TTS_PROVIDER=elevenlabs, tetapi deploy/secrets/elevenlabs_api_key kosong.")
+        backup = PiperTTS(s.piper_bin, s.piper_model) if s.piper_model and Path(s.piper_model).exists() else None
+        return ElevenLabsTTS(s.elevenlabs_api_key, s.elevenlabs_model, CHARACTERS[DEFAULT].voice, backup)
+    return PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
+
+
+async def cmd_run_tiktok(args) -> None:
+    """Live TikTok. Tanpa TIKTOK_AI_LIVE_APPROVAL_REF: latihan, terlihat di dashboard saja dan tidak ada yang disiarkan."""
+    from .market.sync import MarketSync
+    from .tiktok.live import TikTokLive
+
+    s = load_settings()
+    sm = make_sessionmaker(s.database_url)
+    vault = make_vault(s, sm) if s.token_enc_key else None
+    shops = vault.shops("tiktok") if vault else []
+    rehearsal = s.is_rehearsal_tiktok
+    if rehearsal:
+        log.warning("LATIHAN TikTok: tidak disiarkan. Setelah TikTok mengizinkan host AI, isi TIKTOK_AI_LIVE_APPROVAL_REF.")
+    elif not shops:
+        raise SystemExit("Hubungkan toko TikTok dulu di dashboard, menu Pengaturan.")
+    elif not (s.tiktok_stream_url and s.tiktok_stream_key):
+        raise SystemExit("tiktok_stream_url dan tiktok_stream_key belum diisi (deploy/DEPLOY.md bagian 4).")
+    elif not s.compositor_enabled:
+        raise SystemExit("COMPOSITOR_ENABLED=1 wajib untuk live: label AI ditanam di video oleh compositor.")
+    live = TikTokLive(int(min(shops, key=lambda r: r.id).shop_id) if shops else 0, s.tiktok_stream_url, s.tiktok_stream_key)
+    shopee, tiktok = (make_shopee_app(s, vault), make_tiktok_app(s, vault)) if vault else (None, None)
+    kb_job = KbSyncJob(sm, s, shopee.live_client() if shopee else None)  # katalog dari Shopee, ERP, atau kb_manual.json
+    await kb_job.run_once()
+    if kb_job.last_error and not rehearsal:
+        raise SystemExit(f"Sinkron KB gagal, live tidak dimulai: {kb_job.last_error}")
+    tts, avatar, compositor = make_tts(s), make_avatar(s), None
+    if not rehearsal:
+        if isinstance(tts, NullTTS):
+            raise SystemExit("TTS_PROVIDER belum diisi: live TikTok tidak boleh tanpa suara.")
+        from .media.compositor import Compositor
+
+        compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate,
+                                source=avatar if isinstance(avatar, Stage) else None)
+    orch, bus = build(s, sm, live, make_llm(s), tts, avatar, compositor, kb_job)
+    market = MarketSync(sm, vault, shopee, tiktok, s.order_sync_interval) if (shopee or tiktok) else None
+    try:
+        await orch.start(args.title, cover_image_url="-")
+        jobs = [orch.wait(), kb_job.run_forever(), serve_dashboard(s, sm, bus, orch, shopee, market, tiktok)]
+        await asyncio.gather(*jobs, *([market.run_forever()] if market else []))
+    finally:
+        await orch.emergency_stop("proses dihentikan")
+        for app in (shopee, tiktok):
+            if app:
+                await app.aclose()
+
+
 async def cmd_run(args) -> None:
+    if args.platform == "tiktok":
+        return await cmd_run_tiktok(args)
     s = load_settings()
     if s.is_test_live:
         log.warning("Mode SESI UJI (aturan 6). Untuk toko utama isi ALLOW_MAIN_SHOP dan SHOPEE_AI_LIVE_APPROVAL_REF.")
@@ -157,15 +223,17 @@ async def cmd_run(args) -> None:
     if kb_job.last_error:
         raise SystemExit(f"Sinkron KB gagal, live tidak dimulai: {kb_job.last_error}")
 
-    tts = PiperTTS(s.piper_bin, s.piper_model) if s.tts_provider == "piper" else NullTTS()
-    avatar = LiveTalkingAvatar(s.livetalking_url, s.livetalking_session) if s.avatar_provider == "livetalking" \
-        else NullAvatar()
+    tts = make_tts(s)
+    avatar = make_avatar(s)
+    if isinstance(tts, NullTTS):
+        log.warning("TTS_PROVIDER belum diisi: live akan berjalan TANPA SUARA. Isi TTS_PROVIDER=elevenlabs atau piper (deploy/DEPLOY.md bagian 5).")
     # Aturan 2: label "AI" hanya ditanam oleh compositor. Tanpa compositor, live sungguhan tidak boleh mulai.
     if not s.compositor_enabled:
         raise SystemExit("COMPOSITOR_ENABLED=1 wajib untuk live: label AI ditanam di video oleh compositor.")
     from .media.compositor import Compositor
 
-    compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate)
+    compositor = Compositor(s.avatar_stream_url, s.video_width, s.video_height, s.video_fps, s.video_bitrate,
+                            source=avatar if isinstance(avatar, Stage) else None)
     orch, bus = build(s, sm, client, make_llm(s), tts, avatar, compositor, kb_job)
     # Dashboard selama live sama lengkapnya dengan mode siaga: toko, pesanan, dan push tetap jalan.
     from .market.sync import MarketSync
@@ -197,7 +265,7 @@ async def cmd_serve(args) -> None:
     client = shopee.live_client() if shopee else None
     kb_job = KbSyncJob(sm, s, client)
     market = MarketSync(sm, vault, shopee, tiktok, s.order_sync_interval) if (shopee or tiktok) else None
-    orch, bus = build(s, sm, client, make_llm(s), NullTTS(), NullAvatar(), None, kb_job)
+    orch, bus = build(s, sm, client, make_llm(s), NullTTS(), make_avatar(s), None, kb_job)
     tasks = [asyncio.create_task(serve_dashboard(s, sm, bus, orch, shopee, market, tiktok))]
     if client:
         tasks.append(asyncio.create_task(kb_job.run_forever()))
@@ -321,6 +389,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("-v", "--verbose", action="store_true")
     r = sub.add_parser("run", help="live sungguhan")
     r.add_argument("--title", required=True)
+    r.add_argument("--platform", choices=["shopee", "tiktok"], default="shopee")
     sub.add_parser("serve", help="mode siaga: dashboard tanpa memulai live")
     sub.add_parser("sync")
     st = sub.add_parser("style-guide")

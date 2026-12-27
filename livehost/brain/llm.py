@@ -127,7 +127,7 @@ class FakeLLM:
         if not chosen:
             return {"reply": "", "used_fact_ids": [], "needs_admin": True, "admin_note": "tidak ada fakta yang cocok"}
         body = "; ".join(t for _, t in chosen)
-        return {"reply": f"Kak {name}, {body} ya!", "used_fact_ids": [i for i, _ in chosen],
+        return {"reply": f"Oh iya, ini Kak {name} tanya. Nah, jadi gini Kak, {body} ya!", "used_fact_ids": [i for i, _ in chosen],
                 "needs_admin": False, "admin_note": ""}
 
     def _script(self, p: dict) -> dict:
@@ -143,6 +143,13 @@ class FakeLLM:
             i, t = self.rng.choice(promos)
             lines.append({"text": f"{self.rng.choice(openers)} jangan lupa pakai {t.split(' - ', 1)[-1]}",
                           "fact_ids": [i]})
+        elif kind == "demo":
+            step = next((t for i, t in facts if i == "demo:langkah"), "").split(": ", 1)[-1]
+            lines.append({"text": f"{self.rng.choice(openers)} lihat di layar, {step}", "fact_ids": ["demo:langkah"]})
+        elif kind == "topic":
+            lines.append({"text": self.rng.choice(["Ngomong-ngomong, Kakak lebih suka warna terang atau gelap?",
+                                                   "Terus kalau buat kondangan, Kakak biasanya pilih model apa?",
+                                                   "Eh, sambil lihat-lihat, siapa yang lagi cari kado nih?"]), "fact_ids": []})
         elif kind == "cta":
             lines.append({"text": f"{self.rng.choice(openers)} langsung klik keranjang kuning ya, "
                                   f"checkout sekarang mumpung lagi live!", "fact_ids": []})

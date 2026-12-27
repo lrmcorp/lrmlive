@@ -35,6 +35,8 @@ Akun dashboard:
 - **Pemilik** menambah akun admin piket di menu **Akun**, memberi peran, menonaktifkan akun, dan mereset password.
   Hanya pemilik yang bisa menghubungkan toko Shopee dan melihat log aktivitas admin.
 - **Admin piket** menjaga live: menjawab antrean, ambil alih suara, blokir, jeda, stop darurat, melihat pesanan dan laporan.
+- **Team Packing** hanya melihat halaman pesanan (langsung tersaring "Perlu dikirim"), menyinkron, mengunduh CSV, dan mengganti password sendiri.
+  Live, laporan, pengaturan, dan akun lain ditolak server. Buat akunnya di menu **Akun**, pilih peran **Team Packing**.
 - Setiap orang mengganti passwordnya sendiri lewat **Akun**, lalu **Ganti password**. Login akun itu di perangkat lain otomatis keluar.
 - Semua akun dan password tersimpan di database (password dalam bentuk hash scrypt). Server yang sebelumnya sudah mengganti
   password lewat dashboard memakai password terakhir itu untuk akun `admin`.
@@ -190,3 +192,89 @@ Jangan isi `LRMLIVE_DB_PASSWORD` atau `LRMLIVE_TOKEN_ENC_KEY` setelah deploy per
 ```bash
 gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
 ```
+
+## 5. Host, demo produk, dan layar live
+
+- **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 8 wanita buatan AI: Vania, Laras, Jessica,
+  Citra, Felicia, Nadia, Clarissa, dan Yola. Bawaannya **Otomatis**: tiap live memakai host yang paling lama tidak tampil.
+  Bisa juga dipilih sendiri. Satu live bisa dibawakan satu host, atau dua host di kiri dan kanan yang bicara bergantian.
+  Satu host hanya untuk satu toko (aturan 4).
+- **Detail karakter:** `livehost/media/hosts/<id>/host.json` (penampilan, sifat, cara bicara, kalimat khas). Dashboard, prompt
+  AI, dan layar live membaca berkas yang sama, jadi karakternya konsisten di setiap live.
+- **Demo produk:** menu **Pengaturan**, bagian **Demo produk**. Unggah foto atau video asli produk per langkah dan tulis
+  penjelasannya. Saat produk dibahas, tiap langkah tampil besar di depan host selama kalimatnya diucapkan. Kalau ada komentar yang memotong,
+  langkah itu diulang. Berkasnya di `data/demo`.
+- **Lihat layar:** menu **Pantau live**, kartu **Layar live**. Selama live, gambarnya diambil dari frame yang dikirim ke
+  Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio (tanda **Pratinjau**).
+- **Suara alami (disarankan):** `TTS_PROVIDER=elevenlabs` di `deploy/.env` dan kunci API di `deploy/secrets/elevenlabs_api_key`.
+  Tiap host punya suara tetap (`voice` di `host.json`). Tambahkan dulu kedelapan suara itu ke **My Voices** di ElevenLabs
+  supaya bisa dipakai lewat API. Pakai paket berbayar (hak pakai komersial) dan cek kredit: sekitar 30.000 huruf, atau 15.000 kredit
+  dengan model `eleven_flash_v2_5`, per jam live kalau host bicara 60% waktu. Kalau kredit habis di tengah live, kalimat
+  diucapkan Piper kalau terpasang; tanpa Piper, live berhenti bersuara dan kesalahannya muncul di dashboard.
+- **Suara gratis:** `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari satu model. Model Indonesia
+  yang tersedia (`id_ID-news_tts-medium`) dilatih dari data non-komersial (CC BY-NC-SA 4.0): cukup untuk uji, jangan
+  dipakai berjualan tanpa izin. Model Piper sendiri per host: `data/voices/<id>.onnx` beserta `<id>.onnx.json`.
+- **Balas chat atau satu arah:** kartu **Komentar masuk** di **Pantau live**. **Balas chat**: AI menjawab dan bereaksi.
+  **Satu arah**: AI hanya berjualan, komentar dicatat tanpa dijawab. Bisa diganti di tengah live.
+- **TikTok, latihan:** perintah live di bawah dengan `run --platform tiktok --title "Latihan"`. Tidak ada yang disiarkan. Ketik
+  komentar di kartu **Komentar masuk** untuk melihat AI menjawab dan bereaksi.
+- **TikTok, siaran:** isi `TIKTOK_AI_LIVE_APPROVAL_REF` di `deploy/.env` dengan nomor atau tanggal izin tertulis host AI dari TikTok,
+  lalu isi `deploy/secrets/tiktok_stream_url` dan `tiktok_stream_key` dari halaman live TikTok. Akun harus punya akses
+  siaran dari software luar. Live dibuka, diakhiri, dan produknya disematkan di TikTok. TikTok tidak menyediakan API publik
+  untuk komentar, jadi admin meneruskannya lewat kartu yang sama. Jalur ini belum diuji dengan akun sungguhan.
+
+Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,
+supaya `live.hasseedev.com` menampilkan layarnya (perintah ini belum diuji di server sungguhan):
+
+```bash
+cd /home/ubuntu/lrmlive && sudo docker compose -f deploy/docker-compose.yml stop app
+```
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml run -d --rm --use-aliases --name lrmlive-live app run --title "Live Malam"
+```
+
+Jangan merge ke `main` selama live: update otomatis akan menyalakan lagi container siaga.
+
+Untuk mengakhiri live, klik **Stop darurat** di dashboard dulu supaya sesi di Shopee ikut ditutup, lalu kembali ke mode siaga:
+
+```bash
+sudo docker stop -t 30 lrmlive-live; sudo docker compose -f deploy/docker-compose.yml up -d app
+```
+
+## 6. Host realistis (wajah buatan AI)
+
+Perlu mesin dengan GPU NVIDIA (untuk MuseTalk minimal RTX 3080 Ti; memori GPU 12 GB ke atas) dan NVIDIA Container
+Toolkit. Server `live.hasseedev.com` sekarang tidak punya GPU, jadi seluruh paket lrmlive dijalankan di mesin GPU itu.
+LiveTalking tidak punya login: jangan membuka port 8010 atau 8011 ke publik.
+
+Isi `deploy/.env` di mesin GPU dengan `AVATAR_PROVIDER=livetalking`, lalu dari folder repo:
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar build livetalking
+```
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar run --rm livetalking python download_models.py
+```
+
+Buat host dari foto atau video wajah (taruh berkasnya di `data/avatar/`). Video 5 sampai 12 detik menghasilkan gerak
+kepala alami; dari foto, hanya mulut yang bergerak:
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar run --rm livetalking python make_host.py data/avatars/rani.png --id rani --name Rani --gender perempuan --origin Jakarta --asal ai
+```
+
+```bash
+sudo docker compose -f deploy/docker-compose.yml --profile avatar up -d
+```
+
+Setelah itu pilih host di dashboard, menu **Pengaturan**, bagian **Karakter host**. Penggantian hanya bisa saat live
+tidak berjalan. Suara khusus per host: `data/voices/<id>.onnx`, sama seperti bagian 5.
+
+Aturan wajah (aturan 5): `--asal ai` untuk wajah buatan AI yang tidak meniru siapa pun, `--asal izin-tertulis` untuk
+orang sungguhan yang sudah menandatangani persetujuan. Simpan bukti lisensi atau persetujuannya.
+
+Lisensi: MuseTalk MIT. Data latih pendeteksi titik wajah (dlib 68 titik, dipakai sekali saat membuat host) dibatasi untuk
+penggunaan non-komersial menurut pembuat datanya; minta kejelasan sebelum dipakai komersial. LiveTalking meminta
+namanya tampil di siaran, jadi tulisan kecil "LiveTalking" ada di kiri bawah gambar.

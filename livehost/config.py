@@ -62,6 +62,8 @@ class Settings:
     tiktok_service_id: str = field(default_factory=lambda: secret("TIKTOK_SERVICE_ID") or "")
     tiktok_redirect_url: str = field(default_factory=lambda: _env("TIKTOK_REDIRECT_URL", "") or "")
     tiktok_webhook_url: str = field(default_factory=lambda: _env("TIKTOK_WEBHOOK_URL", "") or "")
+    # TikTok tidak punya sesi uji. Tanpa nomor izin host AI dari TikTok, live hanya latihan di dashboard, tidak disiarkan.
+    tiktok_ai_live_approval_ref: str = field(default_factory=lambda: _env("TIKTOK_AI_LIVE_APPROVAL_REF", "") or "")
     order_sync_interval: int = field(default_factory=lambda: _int("ORDER_SYNC_INTERVAL", 300))
     comment_poll_interval: float = field(default_factory=lambda: _float("COMMENT_POLL_INTERVAL", 1.0))
 
@@ -80,11 +82,13 @@ class Settings:
     llm_reply_effort: str = field(default_factory=lambda: _env("LLM_REPLY_EFFORT", "low"))
     llm_script_effort: str = field(default_factory=lambda: _env("LLM_SCRIPT_EFFORT", "medium"))
 
-    tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "null"))  # piper | null
+    tts_provider: str = field(default_factory=lambda: _env("TTS_PROVIDER", "null"))  # elevenlabs | piper | null
+    elevenlabs_model: str = field(default_factory=lambda: _env("ELEVENLABS_MODEL", "eleven_flash_v2_5"))
     piper_bin: str = field(default_factory=lambda: _env("PIPER_BIN", "piper"))
     piper_model: str = field(default_factory=lambda: _env("PIPER_MODEL", "") or "")
-    avatar_provider: str = field(default_factory=lambda: _env("AVATAR_PROVIDER", "null"))  # livetalking | null
+    avatar_provider: str = field(default_factory=lambda: _env("AVATAR_PROVIDER", "builtin"))  # builtin | livetalking | null
     livetalking_url: str = field(default_factory=lambda: _env("LIVETALKING_URL", "http://127.0.0.1:8010"))
+    livetalking_control_url: str = field(default_factory=lambda: _env("LIVETALKING_CONTROL_URL", "http://127.0.0.1:8011"))
     livetalking_session: int = field(default_factory=lambda: _int("LIVETALKING_SESSION", 0))
     # Aturan 4: satu avatar hanya untuk satu akun toko.
     avatar_id: str = field(default_factory=lambda: _env("AVATAR_ID", "avatar-sintetis-01"))
@@ -99,6 +103,7 @@ class Settings:
     cta_every_sec: int = field(default_factory=lambda: _int("CTA_EVERY_SEC", 300))
     voucher_every_sec: int = field(default_factory=lambda: _int("VOUCHER_EVERY_SEC", 600))
     greet_min_gap_sec: int = field(default_factory=lambda: _int("GREET_MIN_GAP_SEC", 30))
+    reaction_min_gap_sec: int = field(default_factory=lambda: _int("REACTION_MIN_GAP_SEC", 12))
     max_reply_queue: int = field(default_factory=lambda: _int("MAX_REPLY_QUEUE", 8))
     # Pengali kecepatan untuk mode demo/simulasi (1.0 = waktu nyata).
     time_scale: float = field(default_factory=lambda: _float("TIME_SCALE", 1.0))
@@ -112,8 +117,24 @@ class Settings:
         return secret("SHOPEE_PARTNER_KEY")
 
     @property
+    def elevenlabs_api_key(self) -> str | None:
+        return secret("ELEVENLABS_API_KEY")
+
+    @property
     def tiktok_app_secret(self) -> str | None:
         return secret("TIKTOK_APP_SECRET")
+
+    @property
+    def tiktok_stream_url(self) -> str:
+        return secret("TIKTOK_STREAM_URL") or ""
+
+    @property
+    def tiktok_stream_key(self) -> str:
+        return secret("TIKTOK_STREAM_KEY") or ""
+
+    @property
+    def is_rehearsal_tiktok(self) -> bool:
+        return not self.tiktok_ai_live_approval_ref.strip()
 
     @property
     def token_enc_key(self) -> str | None:

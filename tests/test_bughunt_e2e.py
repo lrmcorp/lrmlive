@@ -52,7 +52,7 @@ def vault_of(sm):
 # ---- dashboard ----
 
 def test_standby_is_idle_and_controls_refuse(dash):
-    assert dash.get("/api/state").json() == {"state": "idle"}
+    assert dash.get("/api/state").json() == {"state": "idle", "chat_reply": True}
     for path, body in (("say", {"text": "x"}), ("pause", None), ("resume", None), ("emergency-stop", {}),
                        ("ban", {"user_id": "1"})):
         assert dash.post(f"/api/{path}", json=body).status_code == 409, path
@@ -137,7 +137,7 @@ def test_slow_script_does_not_delay_admin(settings, sm):
             await asyncio.sleep(30)
 
         orch.script.segment = slow
-        assert await asyncio.wait_for(orch._next_utterance(), 1) is None
+        assert (await asyncio.wait_for(orch._next_utterance(), 1)).kind == "topic"  # tetap mengobrol sambil menunggu
         orch.say_manual("Pesan admin")
         sp = await asyncio.wait_for(orch._next_utterance(), 1)
         orch._refill.cancel()

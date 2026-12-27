@@ -84,6 +84,15 @@ class AvatarBinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AppSetting(Base):
+    """Pilihan yang diubah dari dashboard dan harus bertahan setelah restart, mis. karakter host."""
+
+    __tablename__ = "app_setting"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class LiveSession(Base):
     __tablename__ = "live_session"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -125,7 +134,7 @@ class Utterance(Base):
     __tablename__ = "utterance"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     session_id: Mapped[int] = mapped_column(ForeignKey("live_session.id"))
-    # script | reply | greet | cta | voucher | manual | escalate | system
+    # script | reply | greet | react | cta | voucher | manual | escalate | system
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     fact_ids: Mapped[list] = mapped_column(JSON, default=list)
@@ -226,7 +235,8 @@ class SessionMetric(Base):
 
 
 class AdminUser(Base):
-    """Akun dashboard. Peran "pemilik" mengelola akun dan menghubungkan toko; "admin" menjaga live."""
+    """Akun dashboard. Peran "pemilik" mengelola akun dan menghubungkan toko; "admin" menjaga live;
+    "packing" hanya melihat pesanan."""
     __tablename__ = "admin_user"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(40), unique=True)
@@ -274,6 +284,26 @@ def add_missing_columns(engine) -> None:
                     continue
                 ddl = col.type.compile(engine.dialect)
                 conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'))
+
+
+class HostShop(Base):
+    """Aturan 4: satu host hanya untuk satu akun toko. Satu toko boleh punya banyak host, supaya tiap live bisa berganti."""
+
+    __tablename__ = "host_shop"
+    host_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    shop_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DemoStep(Base):
+    """Satu langkah demo produk: foto atau video asli produk dan penjelasannya. Penjelasan ini FAKTA dari pemilik."""
+
+    __tablename__ = "demo_step"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    text: Mapped[str] = mapped_column(String(300))
+    media: Mapped[str] = mapped_column(String(80))  # nama berkas di data/demo
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 def make_sessionmaker(url: str):

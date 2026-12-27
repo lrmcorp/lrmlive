@@ -99,6 +99,36 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.waitForFunction(() => document.getElementById('state').dataset.state === 'live');
   ok('Lanjutkan: back to live');
 
+  // layar live dan pemilih karakter
+  await page.waitForSelector('#pvImg:not([hidden])', { timeout: 15000 });
+  const f1 = await page.getAttribute('#pvImg', 'src'); await page.waitForTimeout(1500);
+  check(f1 !== await page.getAttribute('#pvImg', 'src'), 'Layar live: picture keeps updating');
+  await page.waitForFunction(() => document.getElementById('nowText').textContent.length > 5, null, { timeout: 30000 });
+  ok(`Sedang dikerjakan AI: shows "${await page.textContent('#nowState')}" and the sentence being spoken`);
+  await page.click('#pvBig');
+  await page.waitForSelector('#bigImg:not([hidden])');
+  await page.click('#screenDlg [data-close]');
+  ok('Perbesar opens the large screen and Tutup closes it');
+  await page.click('.side a[href="#pengaturan"]');
+  await page.waitForFunction(() => document.querySelectorAll('.char').length === 8);
+  await page.check('input[name=castMode][value=manual]');
+  await page.check('input[name=castSize][value="2"]');
+  await page.click('.char:has(input[value=jessica])');
+  await page.click('#chSave');
+  await page.click('#dlgOk');
+  await page.waitForFunction(() => document.getElementById('chNow').textContent === 'Sedang live: Laras dan Jessica', null, { timeout: 15000 });
+  ok('Karakter host: 8 women, switching to a pair during live asks for confirmation and is applied');
+  await page.setInputFiles('#demoFile', { name: 'kuku.png', mimeType: 'image/png', buffer: await page.screenshot() });
+  await page.fill('#demoText', 'Oleskan lem tipis di kuku.');
+  await page.click('#demoAdd');
+  await page.waitForFunction(() => { const i = document.querySelector('.steps img'); i?.scrollIntoView(); return i?.naturalWidth > 0; }, null, { timeout: 15000 });
+  ok('Demo produk: a step with a photo is uploaded and previewed');
+  await page.click('.steps button');
+  await page.click('#dlgOk');
+  await page.waitForFunction(() => !document.querySelector('.steps li'), null, { timeout: 10000 });
+  ok('Demo produk: the step can be removed');
+  await page.click('.side a[href="#live"]');
+
   // pages: each sidebar link shows exactly one view, header title follows, Back returns
   for (const [h, title] of [['#pesanan', 'Audit pesanan'], ['#pengaturan', 'Pengaturan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
     await page.click(`.side a[href="${h}"]`);
@@ -151,6 +181,34 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check(!(await pp.isVisible('#connectShopee')) && !(await pp.isVisible('#connectTiktok')) && !(await pp.isVisible('#addShop')) && await pp.isVisible('#shopsNotOwner'), 'admin piket: no Hubungkan toko buttons');
   check(await pp.evaluate(async () => (await fetch('/api/users')).status) === 403, 'admin piket: /api/users answers 403');
   await pc.close();
+
+  // Team Packing: hanya pesanan dan akun sendiri, desktop dan ponsel
+  await page.click('#addUserBtn');
+  await page.waitForSelector('#userDlg[open]');
+  await page.fill('#uName', 'Tim Packing'); await page.fill('#uUser', 'packing'); await page.fill('#uPw', 'tim-packing-01');
+  await page.check('#userForm input[name=role][value=packing]');
+  await page.screenshot({ path: OUT + 'packing-dialog.png' });
+  await page.click('#userSave');
+  await page.waitForFunction(() => document.getElementById('users').textContent.includes('Team Packing'));
+  for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]]) {
+    const kc = await browser.newContext({ viewport });
+    const kp = await kc.newPage();
+    const refused = [];
+    kp.on('response', (r) => { if (r.status() === 403) refused.push(r.url()); });
+    kp.on('pageerror', (e) => refused.push('error ' + e.message));
+    await kp.goto(URL + '#pengaturan');
+    await kp.fill('#user', 'packing'); await kp.fill('#pw', 'tim-packing-01'); await kp.press('#pw', 'Enter');
+    await kp.waitForSelector('#app:not([hidden])');
+    await kp.waitForTimeout(6000);
+    check(await kp.isVisible('#v-pesanan') && !(await kp.isVisible('#v-pengaturan')), `packing ${name}: opens Pesanan even from #pengaturan`);
+    const menu = await kp.evaluate(() => [...document.querySelectorAll('a[data-view]')].filter((a) => a.offsetParent || a.getClientRects().length).map((a) => a.dataset.view).join());
+    check(menu === 'pesanan,akun', `packing ${name}: menu only shows ${menu}`);
+    check(!(await kp.isVisible('#stopBtn')) && !(await kp.isVisible('#state')), `packing ${name}: no live controls`);
+    check((await kp.getAttribute('.chipbtn[aria-pressed=true]', 'data-status')).startsWith('READY_TO_SHIP'), `packing ${name}: starts at Perlu dikirim`);
+    check(refused.length === 0, `packing ${name}: page asks for nothing it may not see (${refused.join(' ') || 'none'})`);
+    await kp.screenshot({ path: OUT + `packing-${name}.png` });
+    await kc.close();
+  }
   await page.click('#auditBtn');
   await page.waitForFunction(() => document.getElementById('audit').textContent.includes('rina'));
   ok('activity log shows rina logging in');

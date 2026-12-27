@@ -48,6 +48,8 @@ def _allowed_numbers(texts: list[str]) -> set[tuple[float, str]]:
 def validate(text: str, pack: FactPack, comment: str = "") -> ValidationResult:
     reasons: list[str] = []
     low = text.lower()
+    # "Habis ini" sebagai kata sambung berarti "setelah ini", bukan stok habis.
+    low = re.sub(r"(^|[,.!?]\s*|\b(?:nah|terus|jadi|dan|oke)\s+)habis (?=(?:ini|itu)\b)", r"\1setelah ", low)
     fact_text = " ".join(f.text for f in pack.facts).lower()
     ids = [f.id for f in pack.facts]
 

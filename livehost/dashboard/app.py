@@ -6,17 +6,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import os
+import re
 import secrets
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -24,8 +28,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from ..db import AdminUser, AuditLog, Comment, LiveSession, Order, PushEvent, Utterance, as_utc, utcnow
+from ..db import AdminUser, AuditLog, Comment, DemoStep, LiveSession, Order, Product, PushEvent, Utterance, as_utc, utcnow
 from ..market.vault import EXPIRING
+from ..media import characters as ch
+from ..media.compositor import IMAGE_EXT, compose_frame, jpeg, load_still
+from ..media.speech import AvatarError
+from ..media.stage import pose, talk_pattern
+from ..show.orchestrator import CastPlan, RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
 
@@ -80,7 +89,10 @@ def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
     return int(parts[0]), int(parts[1])
 
 
-ROLES = {"pemilik": "Pemilik", "admin": "Admin piket"}
+ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Team Packing"}
+# Team Packing hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
+PACKING_OK = {("GET", "/api/orders"), ("GET", "/api/orders.csv"), ("GET", "/api/orders/rekap"), ("GET", "/api/shops"),
+              ("POST", "/api/orders/sync"), ("POST", "/api/password")}
 USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 # Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
 _DUMMY_HASH = hash_password(secrets.token_hex(8))
@@ -194,12 +206,63 @@ class SayIn(BaseModel):
     comment_id: int | None = None
 
 
+class ChatIn(BaseModel):
+    username: str = Field("", max_length=60)
+    text: str = Field(max_length=500)
+
+
+class ChatModeIn(BaseModel):
+    reply: bool
+
+
 class StopIn(BaseModel):
     reason: str = Field("tombol stop darurat", max_length=200)
 
 
+class CastIn(BaseModel):
+    auto: bool
+    size: int = Field(ge=1, le=ch.MAX_CAST)
+    ids: list[str] = Field(default=[], max_length=ch.MAX_CAST)
+    studio: str = Field(max_length=40)
+
+
+class CharacterIn(BaseModel):
+    id: str = Field(max_length=40)
+
+
 class BanIn(BaseModel):
     user_id: str = Field(max_length=64)
+
+
+VIDEO_EXT = (".mp4", ".mov", ".webm")
+DEMO_MAX_MB = 100
+
+
+def demo_still(path: Path):
+    """Gambar panel demo untuk pratinjau 360x640; video diwakili frame pertamanya."""
+    size = ch.panel_size(360, 640)
+    if path.suffix in IMAGE_EXT:
+        return load_still(str(path), size)
+    png = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
+                         capture_output=True, check=True, timeout=30).stdout
+    return load_still(io.BytesIO(png), size)
+
+
+def profile(cid: str) -> dict:
+    """Detail karakter untuk Pengaturan; sama dengan yang dipakai AI saat live."""
+    h = ch.CHARACTERS.get(cid)
+    if h is None:
+        return {}
+    return {"group": h.group, "details": [
+        ["Wajah", h.face], ["Rambut", h.hair], ["Pakaian", h.outfit],
+        ["Sifat", h.personality], ["Cara bicara", h.speech], ["Cara menjawab", h.answering],
+        ["Cara menjelaskan produk", h.explaining], ["Kalimat khas", " ".join(h.phrases)]]}
+
+
+@lru_cache(maxsize=16)
+def _portrait(cid: str) -> bytes:
+    """Foto karakter untuk kartu pemilih: kepala dan bahu."""
+    return jpeg(ch.portrait(cid), 324)
 
 
 def create_app(ctx: Ctx) -> FastAPI:
@@ -238,6 +301,8 @@ def create_app(ctx: Ctx) -> FastAPI:
         u = user_from(request.cookies.get(COOKIE))
         if u is None:
             raise HTTPException(401, "Belum login")
+        if u.role == "packing" and (request.method, request.url.path) not in PACKING_OK:
+            raise HTTPException(403, "Akun Team Packing hanya bisa membuka pesanan")
         return u
 
     def owner(u: AdminUser = Depends(auth)) -> AdminUser:
@@ -359,7 +424,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     def check_role(role: str) -> None:
         if role not in ROLES:
-            raise HTTPException(400, "Peran harus pemilik atau admin")
+            raise HTTPException(400, "Peran harus pemilik, admin, atau packing")
 
     @app.get("/api/users")
     def users(_: AdminUser = Depends(owner)):
@@ -437,10 +502,195 @@ def create_app(ctx: Ctx) -> FastAPI:
     def state():
         o = ctx.orchestrator
         if o is None or (not o.running and o.session_id is None):  # mode siaga: belum pernah live
-            return {"state": "idle"}
+            return {"state": "idle", **({"chat_reply": o.chat_reply} if o else {})}
         return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
-                "session_id": o.session_id, "is_test": ctx.settings.is_test_live, "focus_item_id": o.focus_item_id,
+                "session_id": o.session_id, "is_test": o.is_test, "platform": o.platform,
+                "chat_reply": o.chat_reply, "chat_input": hasattr(o.live, "inject"), "focus_item_id": o.focus_item_id,
                 "stats": o.stats, "stop_reason": o.stop_reason}
+
+    @app.get("/api/activity", dependencies=[Depends(auth)])
+    async def activity():
+        return ctx.orchestrator.activity() if ctx.orchestrator else {"doing": "off"}
+
+    def stage():
+        return ctx.orchestrator.stage if ctx.orchestrator else None
+
+    def image(data: bytes, source: str) -> Response:
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Preview": source})
+
+    @app.get("/api/preview.jpg", dependencies=[Depends(auth)])
+    async def preview(cast: str | None = Query(None, max_length=80), studio: str = Query("", max_length=40)):
+        """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio.
+        Dengan `cast` (id dipisah koma): contoh host itu sedang bicara, sebelum dipakai."""
+        o = ctx.orchestrator
+        if cast is not None and gpu():
+            return image(await host_photo(cast), "foto")
+        if gpu() and o.host and getattr(o.compositor, "latest", None) is None:
+            return image(await host_photo(o.host["id"]), "foto")
+        return image(*await run_in_threadpool(frame_now, cast, studio))
+
+    def sample(cast: list[str], studio: str, panel=None) -> bytes:
+        t = time.monotonic()
+        turn, moves = int(t / 3) % len(cast), []
+        for i in range(len(cast)):
+            talks = i == turn and t % 3 < 2.4
+            moves.append((talk_pattern(t % 3) if talks else 0, *pose(t + i * 5.3, .5 if talks else 0)))
+        return jpeg(compose_frame(ch.scene(cast, 360, 640, moves, studio, panel)), 360)
+
+    def frame_now(cast: str | None, studio: str) -> tuple[bytes, str]:
+        o = ctx.orchestrator
+        if cast is not None:
+            ids = cast.split(",")
+            if not 1 <= len(set(ids)) == len(ids) <= ch.MAX_CAST or any(i not in ch.CHARACTERS for i in ids):
+                raise HTTPException(404, "Host tidak ada")
+            return sample(ids, studio), "contoh"
+        sent = getattr(o.compositor, "latest", None) if o and o.compositor else None
+        if sent is not None:
+            return jpeg(sent, 360), "live"
+        if stage() is None:
+            raise HTTPException(404, "Gambar baru ada setelah live berjalan.")
+        return jpeg(compose_frame(stage().image(360, 640)), 360), "studio"
+
+    def gpu():
+        return ctx.orchestrator.gpu if ctx.orchestrator else None
+
+    async def host_photo(cid: str) -> bytes:
+        data = await gpu().photo(cid) if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,38}", cid) else None
+        if data is None:
+            raise HTTPException(404, "Foto host belum bisa dimuat.")
+        return data
+
+    @app.get("/api/characters", dependencies=[Depends(auth)])
+    async def characters():
+        st, o = stage(), ctx.orchestrator
+        if gpu():
+            res = {"kind": "nyata", "selected": o.host["id"] if o.host else None, "available": True, "items": []}
+            try:
+                res["items"] = [{**h, **profile(h["id"]), "own_voice": o.own_voice(h["id"])} for h in (await gpu().hosts())["hosts"]]
+            except AvatarError as e:
+                res |= {"available": False, "error": str(e)}
+            return res
+        return {"kind": "studio", "available": st is not None, "selected": o.cast if st else [], "max": ch.MAX_CAST,
+                "plan": {"auto": o.plan.auto, "size": o.plan.size, "ids": o.plan.ids, "studio": o.plan.studio} if st else None,
+                "studios": [{"id": k, "name": v["name"]} for k, v in ch.STUDIOS.items()],
+                "items": [{"id": c.id, "name": c.name, "gender": c.gender, "origin": c.origin, "look": c.look, **profile(c.id),
+                           "own_voice": bool(o and o.own_voice(c.id))} for c in ch.CHARACTERS.values()]}
+
+    @app.get("/api/characters/{cid}.jpg", dependencies=[Depends(auth)])
+    async def character_photo(cid: str):
+        if gpu():
+            return Response(await host_photo(cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
+        if cid not in ch.CHARACTERS:
+            raise HTTPException(404, "Karakter tidak ada")
+        return Response(await run_in_threadpool(_portrait, cid), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/api/character")
+    async def pick_character(body: CharacterIn, me: AdminUser = Depends(owner)):
+        if gpu():
+            try:
+                await orch().set_host(body.id)
+            except KeyError:
+                raise HTTPException(404, "Host tidak ada")
+            except RuleViolation as e:
+                raise HTTPException(409, str(e))
+            except AvatarError as e:
+                raise HTTPException(502, str(e))
+            audit(me, "ganti karakter", orch().host["name"])
+            return {"ok": True}
+        raise HTTPException(409, "Server ini memakai host studio. Atur lewat Pengaturan.")
+
+    @app.post("/api/cast")
+    async def set_cast(body: CastIn, me: AdminUser = Depends(owner)):
+        o = orch()
+        if o.stage is None:
+            raise HTTPException(409, "Host studio tidak dipakai di server ini.")
+        if len(set(body.ids)) != len(body.ids) or any(i not in ch.CHARACTERS for i in body.ids) or body.studio not in ch.STUDIOS:
+            raise HTTPException(404, "Host atau studio tidak ada")
+        if not body.auto and len(body.ids) != body.size:
+            raise HTTPException(422, f"Pilih {body.size} host.")
+        plan = CastPlan(body.auto, body.size, body.ids, body.studio)
+        try:
+            ids = plan.pick(ctx.sm, o.shop_id)
+            if o.running and o.compositor:  # digambar dulu di thread lain, supaya siaran tidak tersendat saat berganti
+                await run_in_threadpool(ch.warm, ids, o.compositor.w, o.compositor.h, plan.studio)
+            o.set_cast(plan)
+        except RuleViolation as e:
+            raise HTTPException(409, str(e))
+        audit(me, "atur host", ("otomatis: " if plan.auto else "") + ", ".join(ch.CHARACTERS[i].name for i in o.cast))
+        return {"ok": True}
+
+    # Demo produk: foto atau video asli produk per langkah, ditampilkan di layar selama host menjelaskannya.
+    demo_dir = ctx.settings.data_dir / "demo"
+
+    @app.get("/api/demos", dependencies=[Depends(auth)])
+    def demos():
+        with ctx.sm() as s:
+            products = [{"item_id": str(p.item_id), "name": p.name} for p in
+                        s.scalars(select(Product).where(Product.active).order_by(Product.name))]
+            steps = [{"id": d.id, "item_id": str(d.item_id), "text": d.text, "video": not d.media.endswith(IMAGE_EXT)}
+                     for d in s.scalars(select(DemoStep).order_by(DemoStep.item_id, DemoStep.id))]
+        return {"products": products, "steps": steps}
+
+    @app.post("/api/demos")
+    def add_demo(item_id: int = Form(), text: str = Form(min_length=5, max_length=300), file: UploadFile = File(),
+                 me: AdminUser = Depends(owner)):
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in (*IMAGE_EXT, *VIDEO_EXT):
+            raise HTTPException(422, "Berkas harus foto (JPG, PNG, WebP) atau video (MP4, MOV, WebM).")
+        with ctx.sm() as s:
+            p = s.get(Product, item_id)
+            if p is None:
+                raise HTTPException(404, "Produk tidak ada")
+            name = p.name
+        demo_dir.mkdir(parents=True, exist_ok=True)
+        out = demo_dir / f"{secrets.token_hex(12)}{ext}"
+        try:
+            size = 0
+            with out.open("xb") as f:
+                while chunk := file.file.read(1 << 20):
+                    size += len(chunk)
+                    if size > DEMO_MAX_MB << 20:
+                        raise HTTPException(413, f"Berkas terlalu besar, maksimal {DEMO_MAX_MB} MB.")
+                    f.write(chunk)
+            demo_still(out)  # memastikan berkas benar-benar bisa dibuka
+        except HTTPException:
+            out.unlink(missing_ok=True)
+            raise
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise HTTPException(422, "Berkas tidak bisa dibuka. Coba simpan ulang sebagai JPG atau MP4.")
+        with ctx.sm() as s:
+            s.add(DemoStep(item_id=item_id, text=" ".join(text.split()), media=out.name))
+            s.commit()
+        audit(me, "tambah demo", name)
+        return {"ok": True}
+
+    @app.delete("/api/demos/{did}")
+    def drop_demo(did: int, me: AdminUser = Depends(owner)):
+        with ctx.sm() as s:
+            d = s.get(DemoStep, did)
+            if d is None:
+                raise HTTPException(404, "Langkah tidak ada")
+            media, text = d.media, d.text
+            s.delete(d)
+            s.commit()
+        (demo_dir / media).unlink(missing_ok=True)
+        audit(me, "hapus demo", text[:80])
+        return {"ok": True}
+
+    @app.get("/api/demos/{did}.jpg", dependencies=[Depends(auth)])
+    def demo_view(did: int):
+        """Tampilan langkah ini di layar live, bersama host yang terpilih."""
+        with ctx.sm() as s:
+            d = s.get(DemoStep, did)
+        if d is None or not (demo_dir / d.media).exists():
+            raise HTTPException(404, "Berkas demo tidak ada")
+        o, st = ctx.orchestrator, stage()
+        try:
+            panel = demo_still(demo_dir / d.media)
+        except Exception:
+            raise HTTPException(404, "Berkas demo tidak bisa dibuka")
+        return image(sample(o.cast if st else [ch.DEFAULT], o.plan.studio if st else "", panel), "demo")
 
     @app.get("/api/comments", dependencies=[Depends(auth)])
     def comments(status: str | None = None, limit: int = Query(100, ge=1, le=500)):
@@ -475,6 +725,24 @@ def create_app(ctx: Ctx) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "Komentar tidak ada di live ini")
         audit(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
+        return {"ok": True}
+
+    @app.post("/api/chat")
+    async def chat(body: ChatIn, me: AdminUser = Depends(auth)):
+        """Komentar yang diteruskan admin dari layar TikTok, atau diketik untuk latihan."""
+        o, text = running(), body.text.strip()
+        if not hasattr(o.live, "inject"):
+            raise HTTPException(409, "Komentar Shopee sudah masuk otomatis.")
+        if not text:
+            raise HTTPException(400, "Teks kosong")
+        o.live.inject(body.username.strip().lstrip("@") or "kak", text)
+        audit(me, "teruskan komentar", text)
+        return {"ok": True}
+
+    @app.post("/api/chat-mode")
+    async def chat_mode(body: ChatModeIn, me: AdminUser = Depends(auth)):
+        orch().set_chat_reply(body.reply)
+        audit(me, "mode chat", "balas chat" if body.reply else "satu arah")
         return {"ok": True}
 
     @app.post("/api/comments/{cid}/ignore")
@@ -951,8 +1219,12 @@ def create_app(ctx: Ctx) -> FastAPI:
         if not same_origin(websocket.headers):
             await websocket.close(code=1008)
             return
-        if user_from(websocket.cookies.get(COOKIE)) is None:
+        u = user_from(websocket.cookies.get(COOKIE))
+        if u is None:
             await websocket.close(code=4401)  # browser melihat 4401 dan kembali ke halaman login
+            return
+        if u.role == "packing":  # aliran ini berisi komentar dan ucapan live
+            await websocket.close(code=1008)
             return
         token = websocket.cookies.get(COOKIE)
         q = ctx.bus.subscribe()
@@ -963,7 +1235,8 @@ def create_app(ctx: Ctx) -> FastAPI:
                 except asyncio.TimeoutError:
                     ev = {"type": "ping"}
                 # Akun dinonaktifkan, password diganti, atau keluar: hentikan aliran data.
-                if await run_in_threadpool(user_from, token) is None:
+                u = await run_in_threadpool(user_from, token)
+                if u is None or u.role == "packing":
                     await websocket.close(code=4401)
                     break
                 await websocket.send_json(ev)

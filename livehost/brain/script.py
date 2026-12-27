@@ -8,7 +8,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from ..kb.store import KnowledgeBase
+from ..kb.store import Fact, KnowledgeBase
 from ..textutil import similarity
 from .llm import LLM, LLMError
 from .prompts import SCRIPT_SCHEMA, STYLE_SCHEMA, STYLE_SYSTEM, script_system
@@ -23,6 +23,7 @@ class ScriptLine:
     fact_ids: list[str] = field(default_factory=list)
     item_id: int | None = None
     kind: str = "script"
+    media: str | None = None  # foto atau video demo yang tampil selama kalimat ini
 
 
 class RepetitionGuard:
@@ -53,16 +54,22 @@ class ScriptEngine:
     def __init__(self, llm: LLM, kb: KnowledgeBase, guard: RepetitionGuard, style: str = "", effort: str = "medium"):
         self.llm, self.kb, self.guard, self.effort = llm, kb, guard, effort
         self.system = script_system(style)
+        self.pending = list  # kalimat yang sudah ditulis tetapi belum diucapkan
 
-    async def segment(self, item_id: int | None, segment: str = "detail", attempts: int = 2) -> list[ScriptLine]:
+    async def segment(self, item_id: int | None, segment: str = "detail", attempts: int = 2,
+                      step: str | None = None) -> list[ScriptLine]:
+        """`step`: penjelasan satu langkah demo dari pemilik, menjadi fakta tambahan untuk segment "demo"."""
         pack = self.kb.facts_for_product(item_id) if item_id else self.kb.facts_for_product(-1)
+        if step:
+            pack.facts.append(Fact("demo:langkah", f"Langkah demo yang sedang tampil di layar: {step}"))
         for _ in range(attempts):
+            pending = self.pending()
             payload = {
                 "task": "script",
                 "segment": segment,
                 "item_id": item_id,
                 "facts": pack.render(),
-                "recent_utterances": self.guard.recent(),
+                "recent_utterances": self.guard.recent() + pending,
             }
             try:
                 out = await self.llm.json(self.system, json.dumps(payload, ensure_ascii=False), SCRIPT_SCHEMA,
@@ -80,7 +87,8 @@ class ScriptEngine:
                 if not check.ok:
                     log.info("Kalimat naskah dibuang (validator): %s | %s", text, check.reasons)
                     continue
-                if self.guard.is_repeat(text):
+                queued = pending + [x.text for x in lines]
+                if self.guard.is_repeat(text) or any(similarity(text, q) >= self.guard.threshold for q in queued):
                     log.info("Kalimat naskah dibuang (berulang): %s", text)
                     continue
                 kind = "cta" if segment == "cta" else "voucher" if segment == "voucher" else "script"

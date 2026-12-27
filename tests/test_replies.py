@@ -18,7 +18,7 @@ def test_valid_reply_and_name_added(kb):
     eng = ReplyEngine(StubLLM({"reply": "Hitam M harganya Rp59.000 ya", "used_fact_ids": ["price:10011", "x"],
                                "needs_admin": False, "admin_note": ""}), kb)
     r = asyncio.run(eng.answer("rina", "harga hitam M?", 1001))
-    assert not r.escalated and r.text.startswith("Kak rina,") and r.fact_ids == ["price:10011"]
+    assert not r.escalated and r.text.startswith("Oh iya, ini Kak rina tanya") and r.fact_ids == ["price:10011"]
 
 
 def test_hallucinated_price_escalated(kb):

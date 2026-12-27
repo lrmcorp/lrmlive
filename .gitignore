@@ -20,3 +20,4 @@ deploy/secrets/
 *.key
 bench_speech.csv
 shots/
+data/demo/

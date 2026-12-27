@@ -918,7 +918,7 @@
               <h2 id="usersTitle">Pengguna dashboard</h2>
               <button type="button" class="btn primary" id="addUserBtn"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Tambah akun</button>
             </div>
-            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan.</p>
+            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan. Team Packing: hanya melihat pesanan yang perlu dikemas dan dikirim.</p>
             <ul id="users"></ul>
             <p class="empty" id="usersState">Memuat akun...</p>
           </section>
@@ -993,6 +993,7 @@
     <fieldset class="roles">
       <legend class="lbl">Peran</legend>
       <label><input type="radio" name="role" value="admin" checked><span><b>Admin piket</b><span class="hint">Menjaga live, antrean, stop darurat, pesanan, laporan.</span></span></label>
+      <label><input type="radio" name="role" value="packing"><span><b>Team Packing</b><span class="hint">Hanya halaman pesanan. Tanpa live, laporan, atau pengaturan.</span></span></label>
       <label><input type="radio" name="role" value="pemilik"><span><b>Pemilik</b><span class="hint">Semua akses, termasuk akun dan koneksi toko.</span></span></label>
     </fieldset>
     <label class="check" id="uActiveRow"><input type="checkbox" id="uActive" checked> Akun aktif (bisa login)</label>
@@ -1092,10 +1093,14 @@ function confirmAction(title, body, okLabel) {
 
 // Halaman dipilih lewat hash (#live, #pesanan, #laporan, #pengaturan, #akun), jadi tombol Kembali dan tautan langsung tetap jalan.
 const VIEWS = {live: "Pantau live", pesanan: "Audit pesanan", laporan: "Laporan", pengaturan: "Pengaturan", akun: "Akun"};
+// Team Packing: hanya pesanan dan akun sendiri. Server juga menolak alamat lain untuk peran ini.
+const PACKING_VIEWS = ["pesanan", "akun"];
+const isPacking = () => ui.me?.role === "packing";
 const ALIAS = {toko: "pesanan", antrian: "live", komentar: "live", ucapan: "live"};
 function currentView() {
   const h = location.hash.slice(1);
-  return VIEWS[h] ? h : ALIAS[h] || "live";
+  const v = VIEWS[h] ? h : ALIAS[h] || "live";
+  return isPacking() && !PACKING_VIEWS.includes(v) ? "pesanan" : v;
 }
 function showView(focus) {
   const v = currentView();
@@ -1415,6 +1420,10 @@ function orderRow(o) {
       o.platform === "tiktok" && TT_RAW[o.raw_status] ? el("p", {class: "note", textContent: TT_RAW[o.raw_status]}) : null)));
 }
 
+function pickStatus(b) {
+  document.querySelectorAll(".chipbtn").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+  ui.order.status = b.dataset.status;
+}
 async function loadOrders() {
   const st = $("oState");
   const params = orderParams();
@@ -1444,7 +1453,7 @@ function rekapRow(r) {
   const buyers = r.buyers.map((b) => `${b.name} (${fmtNum(b.pcs)})`);
   const shown = buyers.slice(0, 3).join(", ") + (buyers.length > 3 ? `, +${buyers.length - 3} lagi` : "");
   const input = el("input", {type: "number", min: "1", max: "100000", inputMode: "numeric", value: r.pcs_per_carton || "",
-    placeholder: "isi", class: "packin", "aria-label": `Isi per karton ${r.sku}`, "data-sku": r.sku});
+    placeholder: "isi", class: "packin", "aria-label": `Isi per karton ${r.sku}`, "data-sku": r.sku, disabled: isPacking()});
   const tr = el("tr", {},
     el("td", {class: "sn", "data-label": "Kode barang", textContent: r.sku}),
     el("td", {class: "items", "data-label": "Produk"}, el("div", {}, el("p", {textContent: r.name || "-"}),
@@ -1694,8 +1703,7 @@ document.querySelector("#v-pesanan .seg").addEventListener("click", (e) => {
 $("orderFilter").addEventListener("submit", (e) => { e.preventDefault(); loadOrders(); });
 $("orderFilter").addEventListener("click", (e) => {
   const b = e.target.closest(".chipbtn"); if (!b) return;
-  document.querySelectorAll(".chipbtn").forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
-  ui.order.status = b.dataset.status;
+  pickStatus(b);
   loadOrders();
 });
 $("orderQ").addEventListener("search", () => { if (!$("orderQ").value) loadOrders(); });
@@ -1963,6 +1971,8 @@ async function start(me) {
   setMe(me);
   showView(false);
   tick(); clearInterval(ui.tick); ui.tick = setInterval(tick, 30000);
+  clearInterval(ui.poll);
+  if (isPacking()) { startShop(); return; }
   $("conn").textContent = "Menyambung...";
   try { setState(await api("/api/state")); } catch (e) { if (e.status === 401) return; notify(e.message); }
   if (ui.state === "idle") await loadLists();
@@ -2024,7 +2034,7 @@ document.querySelectorAll('[data-action="logout"]').forEach((b) => {
 });
 
 // Akun: profil sendiri untuk semua, daftar pengguna dan aktivitas hanya untuk pemilik.
-const ROLE = {pemilik: ["Pemilik", "ok"], admin: ["Admin piket", ""]};
+const ROLE = {pemilik: ["Pemilik", "ok"], admin: ["Admin piket", ""], packing: ["Team Packing", "info"]};
 const akunLabel = () => ui.me?.role === "pemilik" ? "Akun dan pengguna" : "Akun saya";
 function setMe(me) {
   ui.me = me;
@@ -2034,6 +2044,11 @@ function setMe(me) {
   const owner = me.role === "pemilik";
   document.querySelectorAll(".owner-only").forEach((n) => { n.hidden = !owner; });
   $("notOwner").hidden = owner;
+  document.querySelectorAll("a[data-view]").forEach((a) => { a.hidden = isPacking() && !PACKING_VIEWS.includes(a.dataset.view); });
+  $("tabbar").style.gridTemplateColumns = isPacking() ? "repeat(2, minmax(0, 1fr))" : "";
+  $("ctrls").hidden = $("state").hidden = isPacking();
+  // Team Packing langsung melihat yang perlu dikirim; peran lain mulai dari semua pesanan.
+  pickStatus(document.querySelector(`.chipbtn[data-status="${isPacking() ? "READY_TO_SHIP,PROCESSED,RETRY_SHIP" : ""}"]`));
   document.querySelectorAll("[data-akun-label]").forEach((n) => { n.textContent = akunLabel(); });
 }
 const ACTION = {"login": "masuk ke dashboard", "ganti password": "mengganti password sendiri"};

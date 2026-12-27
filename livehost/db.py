@@ -235,7 +235,8 @@ class SessionMetric(Base):
 
 
 class AdminUser(Base):
-    """Akun dashboard. Peran "pemilik" mengelola akun dan menghubungkan toko; "admin" menjaga live."""
+    """Akun dashboard. Peran "pemilik" mengelola akun dan menghubungkan toko; "admin" menjaga live;
+    "packing" hanya melihat pesanan."""
     __tablename__ = "admin_user"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(40), unique=True)

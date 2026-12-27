@@ -35,6 +35,8 @@ Akun dashboard:
 - **Pemilik** menambah akun admin piket di menu **Akun**, memberi peran, menonaktifkan akun, dan mereset password.
   Hanya pemilik yang bisa menghubungkan toko Shopee dan melihat log aktivitas admin.
 - **Admin piket** menjaga live: menjawab antrean, ambil alih suara, blokir, jeda, stop darurat, melihat pesanan dan laporan.
+- **Team Packing** hanya melihat halaman pesanan (langsung tersaring "Perlu dikirim"), menyinkron, mengunduh CSV, dan mengganti password sendiri.
+  Live, laporan, pengaturan, dan akun lain ditolak server. Buat akunnya di menu **Akun**, pilih peran **Team Packing**.
 - Setiap orang mengganti passwordnya sendiri lewat **Akun**, lalu **Ganti password**. Login akun itu di perangkat lain otomatis keluar.
 - Semua akun dan password tersimpan di database (password dalam bentuk hash scrypt). Server yang sebelumnya sudah mengganti
   password lewat dashboard memakai password terakhir itu untuk akun `admin`.

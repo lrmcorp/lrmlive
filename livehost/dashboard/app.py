@@ -89,7 +89,10 @@ def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
     return int(parts[0]), int(parts[1])
 
 
-ROLES = {"pemilik": "Pemilik", "admin": "Admin piket"}
+ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Team Packing"}
+# Team Packing hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
+PACKING_OK = {("GET", "/api/orders"), ("GET", "/api/orders.csv"), ("GET", "/api/orders/rekap"), ("GET", "/api/shops"),
+              ("POST", "/api/orders/sync"), ("POST", "/api/password")}
 USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 # Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
 _DUMMY_HASH = hash_password(secrets.token_hex(8))
@@ -298,6 +301,8 @@ def create_app(ctx: Ctx) -> FastAPI:
         u = user_from(request.cookies.get(COOKIE))
         if u is None:
             raise HTTPException(401, "Belum login")
+        if u.role == "packing" and (request.method, request.url.path) not in PACKING_OK:
+            raise HTTPException(403, "Akun Team Packing hanya bisa membuka pesanan")
         return u
 
     def owner(u: AdminUser = Depends(auth)) -> AdminUser:
@@ -419,7 +424,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     def check_role(role: str) -> None:
         if role not in ROLES:
-            raise HTTPException(400, "Peran harus pemilik atau admin")
+            raise HTTPException(400, "Peran harus pemilik, admin, atau packing")
 
     @app.get("/api/users")
     def users(_: AdminUser = Depends(owner)):
@@ -1214,8 +1219,12 @@ def create_app(ctx: Ctx) -> FastAPI:
         if not same_origin(websocket.headers):
             await websocket.close(code=1008)
             return
-        if user_from(websocket.cookies.get(COOKIE)) is None:
+        u = user_from(websocket.cookies.get(COOKIE))
+        if u is None:
             await websocket.close(code=4401)  # browser melihat 4401 dan kembali ke halaman login
+            return
+        if u.role == "packing":  # aliran ini berisi komentar dan ucapan live
+            await websocket.close(code=1008)
             return
         token = websocket.cookies.get(COOKIE)
         q = ctx.bus.subscribe()
@@ -1226,7 +1235,8 @@ def create_app(ctx: Ctx) -> FastAPI:
                 except asyncio.TimeoutError:
                     ev = {"type": "ping"}
                 # Akun dinonaktifkan, password diganti, atau keluar: hentikan aliran data.
-                if await run_in_threadpool(user_from, token) is None:
+                u = await run_in_threadpool(user_from, token)
+                if u is None or u.role == "packing":
                     await websocket.close(code=4401)
                     break
                 await websocket.send_json(ev)

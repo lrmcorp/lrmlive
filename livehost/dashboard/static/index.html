@@ -1687,7 +1687,7 @@ $("shops").addEventListener("click", async (e) => {
 });
 document.querySelector("#v-pesanan .seg").addEventListener("click", (e) => {
   const b = e.target.closest(".segbtn"); if (!b) return;
-  document.querySelectorAll(".segbtn").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  document.querySelectorAll("[data-days]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   ui.order.days = b.dataset.days;
   loadOrders();
 });

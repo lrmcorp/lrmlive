@@ -920,7 +920,7 @@
               <h2 id="usersTitle">Pengguna dashboard</h2>
               <button type="button" class="btn primary" id="addUserBtn"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Tambah akun</button>
             </div>
-            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan. Team Packing: hanya halaman pesanan, password diatur Pemilik.</p>
+            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan. Super Admin 1: hanya halaman pesanan, password diatur Pemilik.</p>
             <ul id="users"></ul>
             <p class="empty" id="usersState">Memuat akun...</p>
           </section>
@@ -995,13 +995,13 @@
     <fieldset class="roles">
       <legend class="lbl">Peran</legend>
       <label><input type="radio" name="role" value="admin" checked><span><b>Admin piket</b><span class="hint">Menjaga live, antrean, stop darurat, pesanan, laporan.</span></span></label>
-      <label><input type="radio" name="role" value="packing"><span><b>Team Packing</b><span class="hint">Hanya halaman pesanan. Tanpa live, laporan, atau pengaturan.</span></span></label>
+      <label><input type="radio" name="role" value="packing"><span><b>Super Admin 1</b><span class="hint">Hanya halaman pesanan. Tanpa live, laporan, atau pengaturan.</span></span></label>
       <label><input type="radio" name="role" value="pemilik"><span><b>Pemilik</b><span class="hint">Semua akses, termasuk akun dan koneksi toko.</span></span></label>
     </fieldset>
     <label class="check" id="uActiveRow"><input type="checkbox" id="uActive" checked> Akun aktif (bisa login)</label>
     <label class="lbl" for="uPw" id="uPwLbl">Password awal</label>
     <input id="uPw" type="text" autocomplete="new-password" minlength="10" spellcheck="false" aria-describedby="uPwHint">
-    <p class="hint" id="uPwHint">Minimal 10 karakter. Sampaikan langsung ke orangnya, lalu minta dia menggantinya. Password Team Packing hanya bisa diganti Pemilik.</p>
+    <p class="hint" id="uPwHint">Minimal 10 karakter. Sampaikan langsung ke orangnya, lalu minta dia menggantinya. Password Super Admin 1 hanya bisa diganti Pemilik.</p>
     <p class="auth-err" id="userErr" role="alert" hidden></p>
     <div class="row end">
       <button type="button" class="btn" data-close>Batal</button>
@@ -1095,7 +1095,7 @@ function confirmAction(title, body, okLabel) {
 
 // Halaman dipilih lewat hash (#live, #pesanan, #laporan, #pengaturan, #akun), jadi tombol Kembali dan tautan langsung tetap jalan.
 const VIEWS = {live: "Pantau live", pesanan: "Audit pesanan", laporan: "Laporan", pengaturan: "Pengaturan", akun: "Akun"};
-// Team Packing: hanya pesanan. Server juga menolak alamat lain untuk peran ini.
+// Super Admin 1: hanya pesanan. Server juga menolak alamat lain untuk peran ini.
 const PACKING_VIEWS = ["pesanan"];
 const isPacking = () => ui.me?.role === "packing";
 const ALIAS = {toko: "pesanan", antrian: "live", komentar: "live", ucapan: "live"};
@@ -2036,7 +2036,7 @@ document.querySelectorAll('[data-action="logout"]').forEach((b) => {
 });
 
 // Akun: profil sendiri untuk semua, daftar pengguna dan aktivitas hanya untuk pemilik.
-const ROLE = {pemilik: ["Pemilik", "ok"], admin: ["Admin piket", ""], packing: ["Team Packing", "info"]};
+const ROLE = {pemilik: ["Pemilik", "ok"], admin: ["Admin piket", ""], packing: ["Super Admin 1", "info"]};
 const akunLabel = () => ui.me?.role === "pemilik" ? "Akun dan pengguna" : "Akun saya";
 function setMe(me) {
   ui.me = me;
@@ -2052,7 +2052,7 @@ function setMe(me) {
   document.querySelector(".ucard").toggleAttribute("href", !isPacking());
   if (!isPacking()) document.querySelector(".ucard").setAttribute("href", "#akun");
   $("ctrls").hidden = $("state").hidden = isPacking();
-  // Team Packing langsung melihat yang perlu dikirim; peran lain mulai dari semua pesanan.
+  // Super Admin 1 langsung melihat yang perlu dikirim; peran lain mulai dari semua pesanan.
   pickStatus(document.querySelector(`.chipbtn[data-status="${isPacking() ? "READY_TO_SHIP,PROCESSED,RETRY_SHIP" : ""}"]`));
   document.querySelectorAll("[data-akun-label]").forEach((n) => { n.textContent = akunLabel(); });
 }

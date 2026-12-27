@@ -182,14 +182,14 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check(await pp.evaluate(async () => (await fetch('/api/users')).status) === 403, 'admin piket: /api/users answers 403');
   await pc.close();
 
-  // Team Packing: hanya pesanan, desktop dan ponsel
+  // Super Admin 1: hanya pesanan, desktop dan ponsel
   await page.click('#addUserBtn');
   await page.waitForSelector('#userDlg[open]');
-  await page.fill('#uName', 'Tim Packing'); await page.fill('#uUser', 'packing'); await page.fill('#uPw', 'tim-packing-01');
+  await page.fill('#uName', 'Budi Gudang'); await page.fill('#uUser', 'packing'); await page.fill('#uPw', 'tim-packing-01');
   await page.check('#userForm input[name=role][value=packing]');
   await page.screenshot({ path: OUT + 'packing-dialog.png' });
   await page.click('#userSave');
-  await page.waitForFunction(() => document.getElementById('users').textContent.includes('Team Packing'));
+  await page.waitForFunction(() => document.getElementById('users').textContent.includes('Super Admin 1'));
   for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]]) {
     const kc = await browser.newContext({ viewport });
     const kp = await kc.newPage();

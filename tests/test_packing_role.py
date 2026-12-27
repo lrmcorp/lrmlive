@@ -1,4 +1,4 @@
-"""Peran Team Packing: hanya pesanan. Alamat lain ditolak server, bukan hanya disembunyikan di layar."""
+"""Peran Super Admin 1: hanya pesanan. Alamat lain ditolak server, bukan hanya disembunyikan di layar."""
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -17,8 +17,8 @@ def pair(settings, sm, monkeypatch):
     app = create_app(Ctx(settings, sm, EventBus(), None))
     own, pack = TestClient(app), TestClient(app)
     assert own.post("/api/login", json={"password": "rahasia-panjang"}).status_code == 200
-    r = own.post("/api/users", json={"username": "packing", "name": "Tim Packing", "role": "packing", "password": PW})
-    assert r.status_code == 201 and r.json()["role_label"] == "Team Packing"
+    r = own.post("/api/users", json={"username": "packing", "name": "Super Admin 1", "role": "packing", "password": PW})
+    assert r.status_code == 201 and r.json()["role_label"] == "Super Admin 1"
     assert pack.post("/api/login", json={"username": "packing", "password": PW}).status_code == 200
     return app, own, pack, r.json()["id"]
 

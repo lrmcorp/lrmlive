@@ -355,6 +355,9 @@
   .answer .row input { flex: 1 1 14rem; width: auto; }
   .takeover { padding: 1rem 1.25rem 1.25rem; }
   .takeover .hint { margin-bottom: .625rem; }
+  #modeBox .segbtn { min-height: 44px; }
+  .chatrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; align-items: end; }
+  .chatrow input { width: 100%; }
   .row.end { justify-content: flex-end; margin-top: .75rem; }
 
   #report { display: grid; gap: 1rem; }
@@ -629,7 +632,7 @@
 
           <div class="banner info" id="testBanner" hidden>
             <div class="l"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-shield"/></svg>
-              <p><b>Sesi uji.</b> Live berjalan di akun percobaan. Toko utama baru bisa dipakai setelah izin live AI dari Shopee dicatat di pengaturan server.</p></div>
+              <p id="testText"></p></div>
           </div>
           <div class="banner idle" id="idleBanner" hidden>
             <div class="l"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-clock"/></svg>
@@ -686,6 +689,21 @@
             <div class="stack">
               <section class="card" id="komentar" aria-labelledby="cTitle">
                 <div class="card-h"><h2 id="cTitle">Komentar masuk</h2><span class="hint" id="cCount"></span></div>
+                <div class="takeover" id="modeBox">
+                  <div class="seg" role="group" aria-label="Mode chat">
+                    <button type="button" class="segbtn" data-reply="1" aria-pressed="true">Balas chat</button>
+                    <button type="button" class="segbtn" data-reply="0" aria-pressed="false">Satu arah</button>
+                  </div>
+                  <p class="hint" id="modeHint" style="margin:.625rem 0 0"></p>
+                </div>
+                <form class="takeover" id="chatForm" hidden>
+                  <p class="hint" id="chatHint">Ketik komentar penonton di sini. </p>
+                  <div class="chatrow">
+                    <div><label class="lbl" for="chatName">Nama penonton</label><input id="chatName" type="text" maxlength="60" autocomplete="off"></div>
+                    <div><label class="lbl" for="chatText">Komentar</label><input id="chatText" type="text" maxlength="500" autocomplete="off" aria-describedby="chatHint" required></div>
+                    <button type="submit" class="btn primary" id="chatBtn">Kirim ke AI</button>
+                  </div>
+                </form>
                 <ul class="scroll" id="comments"></ul>
                 <p class="empty" id="cState">Memuat komentar...</p>
               </section>
@@ -1011,7 +1029,7 @@ const STATUS = {new: ["baru", ""], queued: ["menunggu jawaban AI", "info"], answ
   skipped: ["terlewat", "bad"], duplicate: ["pertanyaan ulang", ""], seen: ["tidak perlu dijawab", ""]};
 // "duplicate" sudah tampil sebagai status "pertanyaan ulang", jadi kategorinya tidak ditulis dua kali.
 const CATEGORY = {question: "pertanyaan", greeting: "sapaan", spam: "spam", abuse: "kasar", other: "obrolan", duplicate: ""};
-const KIND = {script: ["naskah", ""], reply: ["jawaban", "ok"], greet: ["sapaan", ""], cta: ["ajakan beli", "info"],
+const KIND = {script: ["naskah", ""], reply: ["jawaban", "ok"], greet: ["sapaan", ""], react: ["tanggapan", ""], cta: ["ajakan beli", "info"],
   voucher: ["voucher", "info"], manual: ["teks admin", "info"], escalate: ["diteruskan ke admin", "warn"], system: ["sistem", ""]};
 const QUEUE_NOTE = {escalated: "AI tidak menemukan jawabannya di basis pengetahuan.",
   skipped: "Menunggu lebih dari 45 detik tanpa dijawab lisan."};
@@ -1129,6 +1147,11 @@ function setState(st) {
     $("state").className = "status " + tone; $("state").textContent = label; $("state").dataset.state = st.state;
   }
   if (st.is_test !== undefined) $("testBanner").hidden = !st.is_test;
+  if (st.platform) $("testText").textContent = st.platform === "tiktok"
+    ? "Latihan TikTok. Tidak ada yang disiarkan. Live sungguhan baru bisa dimulai setelah izin host AI dari TikTok dicatat di pengaturan server."
+    : "Sesi uji. Live berjalan di akun percobaan. Toko utama baru bisa dipakai setelah izin live AI dari Shopee dicatat di pengaturan server.";
+  if (st.chat_reply !== undefined) setChatMode(st.chat_reply);
+  if (st.chat_input !== undefined) $("chatForm").hidden = !st.chat_input;
   $("idleBanner").hidden = ui.state !== "idle";
   if (st.session_id) {
     if (ui.sessionId && st.session_id !== ui.sessionId) { $("report").replaceChildren(); delete $("rState").dataset.loaded; }
@@ -1265,6 +1288,24 @@ $("sayForm").addEventListener("submit", async (e) => {
   const text = $("manualText").value.trim(); if (!text) return;
   const ok = await busy($("sayBtn"), "Mengirim...", () => api("/api/say", {method: "POST", body: JSON.stringify({text})}));
   if (ok) { $("manualText").value = ""; announce("Teks admin masuk antrean paling awal."); }
+});
+function setChatMode(reply) {
+  for (const b of document.querySelectorAll("[data-reply]")) b.setAttribute("aria-pressed", String((b.dataset.reply === "1") === reply));
+  $("modeHint").textContent = reply ? "AI membaca komentar, bereaksi, dan menjawab pertanyaan."
+    : "AI hanya berjualan. Komentar tetap tercatat di sini, tetapi tidak dijawab. Admin tetap bisa berbicara lewat Ambil alih suara AI.";
+}
+$("modeBox").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-reply]"); if (!b || b.getAttribute("aria-pressed") === "true") return;
+  const reply = b.dataset.reply === "1";
+  if (await busy(b, "Mengganti...", () => api("/api/chat-mode", {method: "POST", body: JSON.stringify({reply})}))) {
+    setChatMode(reply); announce(reply ? "AI membalas chat." : "Mode satu arah aktif.");
+  }
+});
+$("chatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("chatText").value.trim(); if (!text) return;
+  const ok = await busy($("chatBtn"), "Mengirim...", () => api("/api/chat", {method: "POST", body: JSON.stringify({username: $("chatName").value, text})}));
+  if (ok) { $("chatText").value = ""; $("chatText").focus(); announce("Komentar diteruskan ke AI."); }
 });
 function togglePause(btn) {
   const resume = ui.state === "paused";
@@ -1896,6 +1937,7 @@ function connect() {
         break;
       case "utterance": prepend("utterances", utterItem({...ev, at: nowIso()})); break;
       case "status": setState({state: ev.state, is_test: ev.is_test, session_id: ev.session_id, stop_reason: ev.reason}); break;
+      case "chat_mode": setChatMode(ev.chat_reply); break;
       case "metric": setState({stats: ev.stats}); break;
       case "character": if (currentView() === "pengaturan") loadChars(); break;
       case "focus": $("focus").textContent = ev.name; break;

@@ -212,7 +212,14 @@ gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
 - **Suara gratis:** `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari satu model. Model Indonesia
   yang tersedia (`id_ID-news_tts-medium`) dilatih dari data non-komersial (CC BY-NC-SA 4.0): cukup untuk uji, jangan
   dipakai berjualan tanpa izin. Model Piper sendiri per host: `data/voices/<id>.onnx` beserta `<id>.onnx.json`.
-- **Siaran ke TikTok:** belum ada. Aplikasi ini menyiarkan live ke Shopee; dari TikTok baru pesanan yang disinkronkan.
+- **Balas chat atau satu arah:** kartu **Komentar masuk** di **Pantau live**. **Balas chat**: AI menjawab dan bereaksi.
+  **Satu arah**: AI hanya berjualan, komentar dicatat tanpa dijawab. Bisa diganti di tengah live.
+- **TikTok, latihan:** perintah live di bawah dengan `run --platform tiktok --title "Latihan"`. Tidak ada yang disiarkan. Ketik
+  komentar di kartu **Komentar masuk** untuk melihat AI menjawab dan bereaksi.
+- **TikTok, siaran:** isi `TIKTOK_AI_LIVE_APPROVAL_REF` di `deploy/.env` dengan nomor atau tanggal izin tertulis host AI dari TikTok,
+  lalu isi `deploy/secrets/tiktok_stream_url` dan `tiktok_stream_key` dari halaman live TikTok. Akun harus punya akses
+  siaran dari software luar. Live dibuka, diakhiri, dan produknya disematkan di TikTok. TikTok tidak menyediakan API publik
+  untuk komentar, jadi admin meneruskannya lewat kartu yang sama. Jalur ini belum diuji dengan akun sungguhan.
 
 Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,
 supaya `live.hasseedev.com` menampilkan layarnya (perintah ini belum diuji di server sungguhan):

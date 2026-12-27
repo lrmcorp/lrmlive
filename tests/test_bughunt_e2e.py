@@ -52,7 +52,7 @@ def vault_of(sm):
 # ---- dashboard ----
 
 def test_standby_is_idle_and_controls_refuse(dash):
-    assert dash.get("/api/state").json() == {"state": "idle"}
+    assert dash.get("/api/state").json() == {"state": "idle", "chat_reply": True}
     for path, body in (("say", {"text": "x"}), ("pause", None), ("resume", None), ("emergency-stop", {}),
                        ("ban", {"user_id": "1"})):
         assert dash.post(f"/api/{path}", json=body).status_code == 409, path

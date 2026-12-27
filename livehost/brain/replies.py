@@ -25,6 +25,15 @@ def escalation_line(username: str) -> str:
     return f"Kak {username}, pertanyaannya aku cek ke admin dulu ya, ditunggu sebentar."
 
 
+# Tanggapan spontan tanpa LLM supaya cepat. Tidak menyebut fakta produk apa pun, jadi tidak perlu validator.
+REACTIONS = {
+    "laugh": ["Hehe, Kak {n} bisa aja deh.", "Aduh, Kak {n} bikin suasana jadi rame nih.", "Hehe, seru banget sih chat-nya, Kak {n}."],
+    "love": ["Aw, makasih ya Kak {n}, baik banget.", "Wah, Kak {n} manis banget komentarnya, makasih ya.", "Makasih Kak {n}, jadi makin semangat nih."],
+    "thanks": ["Sama-sama ya, Kak {n}.", "Sama-sama Kak {n}, makasih juga udah nemenin di sini."],
+    "buy": ["Wah, makasih banyak ya, Kak {n}!", "Asyik, makasih ya Kak {n}, udah belanja di sini."],
+}
+
+
 @dataclass
 class ReplyResult:
     text: str

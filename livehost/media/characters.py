@@ -169,17 +169,21 @@ def _studio(sid: str, w: int, h: int) -> tuple[np.ndarray, int]:
     return a.astype(np.uint8), ty
 
 
-def _paste(out: np.ndarray, img: np.ndarray, x: float, y: float, bottom: int, lean: float, tall: float) -> None:
-    """Tempel host. Badan bertumpu di tepi meja: `lean` memiringkan ke samping, `tall` naik turun (napas, anggukan)."""
+def _paste(out: np.ndarray, img: np.ndarray, x: float, y: float, bottom: int, lean: float, tall: float,
+           cx: float = 0, zoom: float = 1) -> None:
+    """Tempel host. Badan bertumpu di tepi meja: `lean` memiringkan ke samping, `tall` naik turun (napas, anggukan),
+    `zoom` mendekat ke kamera dengan pusat di x = `cx`."""
     w = out.shape[1]
-    top = max(0, int(y) - 12)
-    pad = int(abs(lean) * (bottom - y)) + 2
-    x0, x1 = max(0, int(x) - pad), min(w, int(x + img.shape[1]) + pad + 1)
+    top = max(0, int(bottom - (bottom - y) * tall * zoom) - 12)
+    pad = int(abs(lean) * (bottom - y) * zoom) + 2
+    x0 = max(0, int(cx + (x - cx) * zoom) - pad)
+    x1 = min(w, int(cx + (x + img.shape[1] - cx) * zoom) + pad + 1)
     if x0 >= x1 or top >= bottom:
         return
     base = bottom - top
     # titik keluaran (u, v) -> titik foto; baris `base` tidak bergerak
-    m = np.array([[1, lean, x0 - x - lean * base], [0, 1 / tall, bottom - y - base / tall]], np.float64)
+    v = 1 / (tall * zoom)
+    m = np.array([[1 / zoom, lean, (x0 - cx) / zoom + cx - x - lean * base], [0, v, bottom - y - base * v]], np.float64)
     a = cv2.warpAffine(img, m, (x1 - x0, base), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)  # di luar foto: transparan
     dst = np.ascontiguousarray(out[top:bottom, x0:x1])
     inv = cv2.cvtColor(255 - a[..., 3], cv2.COLOR_GRAY2BGR)
@@ -198,15 +202,17 @@ def _panel_mask(pw: int, ph: int) -> np.ndarray:
 
 
 def scene(cast, w: int, h: int, moves=(), studio: str = "", panel: np.ndarray | None = None) -> np.ndarray:
-    """Satu frame RGB studio. `moves`: (mulut, kedip 0 terbuka 1 setengah 2 tertutup, dx, dy) per host. `panel`: gambar demo produk di depan host."""
+    """Satu frame RGB studio. `moves`: (mulut, kedip 0 terbuka 1 setengah 2 tertutup, dx, dy, condong, tinggi, maju) per host;
+    tiga yang terakhir boleh tidak diisi. `panel`: gambar demo produk di depan host."""
     studio = studio if studio in STUDIOS else DEFAULT_STUDIO
     back, ty = _studio(studio, w, h)
     out = back.copy()
     for i, cid in enumerate(cast):
-        mouth, blink, dx, dy, lean, tall = (*(moves[i] if i < len(moves) else (0, 0, 0, 0)), 0, 1)[:6]
+        mv = moves[i] if i < len(moves) else (0, 0, 0, 0)
+        mouth, blink, dx, dy, lean, tall, zoom = (*mv, *(0, 1, 1)[len(mv) - 4:])
         fx, fy, fw = _slot(len(cast), i, panel is not None)
         img, (hx, hy) = _sprite(cid, w, h, fw, max(0, min(MOUTHS - 1, mouth)), blink, studio)
-        _paste(out, img, fx * w - hx + dx, fy * h - hy + dy, ty, lean, tall)
+        _paste(out, img, fx * w - hx + dx, fy * h - hy + dy, ty, lean, tall, fx * w, zoom)
     if panel is not None:
         pw, ph = panel_size(w, h)
         x, y = (w - pw) // 2, round(h * .385)

@@ -24,6 +24,23 @@ class Triage:
     priority: int  # makin tinggi makin didahulukan
 
 
+MOODS = [  # urutan penting: yang pertama cocok dipakai
+    ("buy", r"\b(udah|sudah|dah|barusan|habis|abis)\b.*\b(co|checkout|order|pesan|beli|bayar)\b"),
+    ("thanks", r"\b(makasih|makasi|terima ?kasih|thanks|thank you|thx|tq)\b"),
+    ("love", r"\b(cantik\w*|cakep|bagus\w*|keren|lucu\w*|gemes\w*|suka|kece|manis)\b|[\u2764\U0001F60D\U0001F970\U0001F525\U0001F44D]"),
+    ("laugh", r"(wk){2,}|(ha){2,}|(he){2,}|\bnga?kak\b|[\U0001F602\U0001F923]"),
+]
+NOT_HAPPY = r"\b(ga|gak|nggak|ngga|enggak|tidak|tdk|bukan|kurang|jelek|kecewa|rusak|lama|mahal|palsu|bohong|parah)\b"
+
+
+def mood(text: str) -> str | None:
+    """Suasana obrolan biasa yang pantas ditanggapi. Keluhan tidak pernah dibalas dengan tawa atau terima kasih."""
+    t = text.lower()
+    if re.search(NOT_HAPPY, t):
+        return None
+    return next((m for m, p in MOODS if re.search(p, t)), None)
+
+
 def triage(text: str) -> Triage:
     t = text.lower().strip()
     words = set(re.findall(r"[a-z]+", t))

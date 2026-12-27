@@ -203,6 +203,15 @@ class SayIn(BaseModel):
     comment_id: int | None = None
 
 
+class ChatIn(BaseModel):
+    username: str = Field("", max_length=60)
+    text: str = Field(max_length=500)
+
+
+class ChatModeIn(BaseModel):
+    reply: bool
+
+
 class StopIn(BaseModel):
     reason: str = Field("tombol stop darurat", max_length=200)
 
@@ -487,9 +496,10 @@ def create_app(ctx: Ctx) -> FastAPI:
     def state():
         o = ctx.orchestrator
         if o is None or (not o.running and o.session_id is None):  # mode siaga: belum pernah live
-            return {"state": "idle"}
+            return {"state": "idle", **({"chat_reply": o.chat_reply} if o else {})}
         return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
-                "session_id": o.session_id, "is_test": ctx.settings.is_test_live, "focus_item_id": o.focus_item_id,
+                "session_id": o.session_id, "is_test": o.is_test, "platform": o.platform,
+                "chat_reply": o.chat_reply, "chat_input": hasattr(o.live, "inject"), "focus_item_id": o.focus_item_id,
                 "stats": o.stats, "stop_reason": o.stop_reason}
 
     @app.get("/api/activity", dependencies=[Depends(auth)])
@@ -709,6 +719,24 @@ def create_app(ctx: Ctx) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "Komentar tidak ada di live ini")
         audit(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
+        return {"ok": True}
+
+    @app.post("/api/chat")
+    async def chat(body: ChatIn, me: AdminUser = Depends(auth)):
+        """Komentar yang diteruskan admin dari layar TikTok, atau diketik untuk latihan."""
+        o, text = running(), body.text.strip()
+        if not hasattr(o.live, "inject"):
+            raise HTTPException(409, "Komentar Shopee sudah masuk otomatis.")
+        if not text:
+            raise HTTPException(400, "Teks kosong")
+        o.live.inject(body.username.strip().lstrip("@") or "kak", text)
+        audit(me, "teruskan komentar", text)
+        return {"ok": True}
+
+    @app.post("/api/chat-mode")
+    async def chat_mode(body: ChatModeIn, me: AdminUser = Depends(auth)):
+        orch().set_chat_reply(body.reply)
+        audit(me, "mode chat", "balas chat" if body.reply else "satu arah")
         return {"ok": True}
 
     @app.post("/api/comments/{cid}/ignore")

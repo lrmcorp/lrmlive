@@ -134,7 +134,7 @@ class Utterance(Base):
     __tablename__ = "utterance"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     session_id: Mapped[int] = mapped_column(ForeignKey("live_session.id"))
-    # script | reply | greet | cta | voucher | manual | escalate | system
+    # script | reply | greet | react | cta | voucher | manual | escalate | system
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     fact_ids: Mapped[list] = mapped_column(JSON, default=list)

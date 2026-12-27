@@ -76,6 +76,25 @@ def pose(t: float, energy: float = 0) -> tuple[int, float, float, float, float]:
     return blink, 3 * math.sin(t * .23), 0., lean, tall
 
 
+GESTURES = {"notice": 2.4, "nod": 1.3, "laugh": 1.9, "happy": 2.2}  # lama gerakan (detik)
+
+
+def gesture(kind: str, t: float) -> tuple[float, float, float]:
+    """(maju, condong, tinggi) tambahan pada detik ke-t sebuah reaksi. Mulai dan berakhir di nol, jadi tidak tersentak."""
+    dur = GESTURES[kind]
+    if not 0 < t < dur:
+        return 0., 0., 0.
+    x = max(0., min(1., t / .55, (dur - t) / .75))
+    env = x * x * (3 - 2 * x)
+    if kind == "notice":  # mendekat ke layar, membaca komentar
+        return .085 * env, .014 * env, -.004 * env
+    if kind == "nod":
+        return .015 * env, 0., -.020 * env * math.sin(math.pi * t / .5) ** 2
+    if kind == "laugh":  # badan berguncang kecil
+        return .020 * env, .012 * env * math.sin(t * 5), .008 * env * math.sin(t * 19)
+    return .050 * env, -.022 * env, .006 * env  # happy: maju sambil memiringkan badan
+
+
 @dataclass
 class _Speech:
     start: float
@@ -92,12 +111,20 @@ class Stage:
         self.cast, self.studio = tuple(cast), studio
         self.who: str | None = None  # host yang mengucapkan kalimat berikutnya
         self._say: _Speech | None = None
+        self._moves: tuple[tuple[str, float], ...] = ()  # reaksi yang sedang berjalan: (jenis, mulai)
         self._pcm = np.zeros(0, np.int16)
         self._lock = threading.Lock()  # suara diambil thread compositor
         self.audio_wanted = False  # compositor menyalakan ini; tanpa pembaca, suara tidak ditimbun
 
     def set_cast(self, cast, studio: str) -> None:
         self.cast, self.studio = tuple(cast), studio
+
+    def react(self, kind: str) -> None:
+        """Badan bereaksi terhadap chat, sambil tetap bicara kalau sedang bicara."""
+        now = time.monotonic()
+        live = tuple(m for m in self._moves if now - m[1] < GESTURES[m[0]] + .3)
+        if len(live) < 2 and kind not in (m[0] for m in live):  # chat ramai: tidak menumpuk gerakan
+            self._moves = (*live, (kind, now))
 
     def warm(self, w: int, h: int) -> None:
         ch.warm(self.cast, w, h, self.studio)
@@ -172,7 +199,12 @@ class Stage:
                 near = max(0., min(1., t / .7, (say.duration - t) / .7))  # pelan-pelan, tidak melompat
                 near = near * near * (3 - 2 * near)
                 lean += (.012 if i == 0 else -.012) * near  # yang mendengarkan sedikit condong ke rekannya
-            moves.append((self.mouth(now) if talks else 0, blink, dx * k, dy * k, lean, tall))
+            zoom = 1.
+            for kind, t0 in self._moves:
+                # berdua: yang kedua bereaksi sedikit lebih lambat, seperti orang sungguhan
+                near, side, up = gesture(kind, now - t0 - i * .25)
+                zoom, lean, tall = zoom + near, lean + side, tall + up
+            moves.append((self.mouth(now) if talks else 0, blink, dx * k, dy * k, lean, tall, zoom))
         return ch.scene(cast, w, h, moves, self.studio, panel)
 
     def pcm(self, n: int) -> bytes:

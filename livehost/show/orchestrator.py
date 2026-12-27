@@ -3,7 +3,7 @@
 Prioritas ucapan (tertinggi dulu):
   1. manual admin (ambil alih dari dashboard)
   2. balasan komentar (bisa memotong naskah yang sedang diucapkan)
-  3. sapaan penonton baru (digabung, dengan jeda minimum)
+  3. tanggapan spontan dan sapaan penonton baru (dengan jeda minimum)
   4. pengumuman voucher / ajakan beli (terjadwal)
   5. naskah produk (rotasi produk, sisipan klip demo, jeda)
 """
@@ -15,6 +15,7 @@ import hashlib
 import itertools
 import json
 import logging
+import random
 import re
 import time
 from collections import deque
@@ -23,9 +24,9 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from ..brain.replies import ReplyEngine, ReplyResult, escalation_line
+from ..brain.replies import REACTIONS, ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
-from ..brain.triage import triage
+from ..brain.triage import mood, triage
 from ..db import AppSetting, AvatarBinding, Comment, DemoStep, HostShop, LiveSession, SessionMetric, Utterance, utcnow
 from ..kb.store import KnowledgeBase
 from ..media.characters import CHARACTERS, DEFAULT_STUDIO, MAX_CAST, STUDIOS, persona
@@ -35,7 +36,16 @@ log = logging.getLogger(__name__)
 PRIO_MANUAL, PRIO_REPLY, PRIO_GREET, PRIO_PROMO, PRIO_SCRIPT = 0, 1, 2, 3, 4
 INTERRUPTIBLE = {"script", "cta", "voucher", "greet"}
 REPLY_MAX_AGE_SEC = 45  # komentar lebih lama dari ini tidak dijawab lisan (ditandai terlewat)
+REACTION_MAX_AGE_SEC = 20  # lelucon yang sudah lewat tidak ditanggapi lagi
 DUPLICATE_WINDOW_SEC = 60  # pertanyaan identik dalam jendela ini tidak dijawab ulang
+
+
+ONE_WAY_PROMPT = ("\nMODE SATU ARAH: komentar tidak dijawab di live ini. Jangan mengajak penonton bertanya atau menulis komentar, "
+                  "dan jangan menjanjikan jawaban. Arahkan ke halaman produk untuk detailnya.\n")
+
+
+TIKTOK_PROMPT = ("\nLIVE INI DI TIKTOK: jangan menyebut Shopee. Ongkir, voucher, promo, dan kebijakan yang di FAKTA tertulis "
+                 "untuk Shopee tidak berlaku di sini; kalau ditanya soal itu, set needs_admin=true.\n")
 
 
 class RuleViolation(RuntimeError):
@@ -191,6 +201,11 @@ class Orchestrator:
         # Host studio hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
         self.stage = speaker.avatar if hasattr(speaker.avatar, "set_cast") else None
         self._style_base = (replies.system, script.system)
+        self._persona = ""
+        with sm() as s:
+            row = s.get(AppSetting, "chat_reply")
+        self.chat_reply = row is None or row.value == "1"  # False: satu arah, chat dicatat tapi tidak dijawab
+        self._set_prompts()
         self.gpu = speaker.avatar if hasattr(speaker.avatar, "hosts") else None
         self.host: dict | None = None  # host realistis yang dipilih: id, name, gender, origin, look
         if self.stage is not None:
@@ -212,6 +227,9 @@ class Orchestrator:
         self._current_kind: str | None = None
         self._product_cycle = None
         self._greet_names: list[str] = []
+        self._reaction: tuple[str, str, float] | None = None  # (suasana, nama, waktu) yang belum ditanggapi
+        self._last_reaction = -1e9
+        self._last_line = ""
         self._greeted: set[str] = set()
         self._answer_sem = asyncio.Semaphore(4)
         self._seen_keys: set[str] = set()
@@ -224,7 +242,17 @@ class Orchestrator:
         self.stats = {"comments": 0, "answered": 0, "escalated": 0, "skipped": 0, "interrupted": 0}
 
     @property
+    def is_test(self) -> bool:
+        return self.s.is_rehearsal_tiktok if self.platform == "tiktok" else self.s.is_test_live
+
+    @property
+    def platform(self) -> str:
+        return getattr(self.live, "platform", "shopee")
+
+    @property
     def shop_id(self) -> int:
+        if self.platform == "tiktok":
+            return self.live.shop_id
         return int(self.s.shopee_shop_id or getattr(self.live, "shop_id", 0) or 0)
 
     def voice_file(self, cid: str):
@@ -242,11 +270,29 @@ class Orchestrator:
         v = self.voice_file(host.id)
         return (str(v), 1.0) if v else (None, getattr(host, "pitch", 1.0))
 
+    def _set_prompts(self) -> None:
+        reply, script = self._style_base
+        extra = self._persona + (TIKTOK_PROMPT if self.platform == "tiktok" else "")
+        self.replies.system = reply + extra
+        self.script.system = script + extra + ("" if self.chat_reply else ONE_WAY_PROMPT)
+
+    def set_chat_reply(self, on: bool) -> None:
+        """Balas chat atau satu arah. Berlaku langsung, juga saat live, dan diingat setelah restart."""
+        with self.sm() as s:
+            s.merge(AppSetting(key="chat_reply", value="1" if on else "0", updated_at=utcnow()))
+            s.commit()
+        self.chat_reply = on
+        self._set_prompts()
+        if not on:  # sapaan dan tanggapan yang menunggu ikut batal; jawaban yang mengantre dibuang saat gilirannya
+            self._reaction, self._greet_names = None, []
+        self.bus.publish({"type": "chat_mode", "chat_reply": on})
+
     def _apply_cast(self, ids) -> None:
         self.cast = list(ids)
         hosts = [CHARACTERS[c] for c in ids]
         self.stage.set_cast(ids, self.plan.studio)
-        self.replies.system, self.script.system = (x + persona(hosts) for x in self._style_base)
+        self._persona = persona(hosts)
+        self._set_prompts()
         for c in hosts:
             self.speaker.voices[c.id] = self._voice(c)
 
@@ -280,7 +326,8 @@ class Orchestrator:
         self.host = host
         # Host bawaan yang dibuat ulang di mesin GPU tetap memakai detail karakter lengkap dari aplikasi.
         c = CHARACTERS.get(host["id"]) or SimpleNamespace(**host)
-        self.replies.system, self.script.system = (x + persona([c]) for x in self._style_base)
+        self._persona = persona([c])
+        self._set_prompts()
         self.speaker.voices[None] = (self._voice(c)[0], 1.0)
 
     async def set_host(self, cid: str) -> None:
@@ -330,12 +377,13 @@ class Orchestrator:
         shop_id = self.shop_id
         if self.stage is not None:
             self._apply_cast(self.plan.pick(self.sm, shop_id))
-            claim_hosts(self.sm, self.cast, shop_id)
+            if shop_id:  # latihan tanpa toko tidak mengunci host
+                claim_hosts(self.sm, self.cast, shop_id)
         elif self.gpu is not None:
             await self._ready_host(shop_id)
         else:
             ensure_avatar_binding(self.sm, self.s.avatar_id, shop_id)
-        is_test = self.s.is_test_live  # aturan 6
+        is_test = self.is_test  # aturan 6
         if not cover_image_url:
             cover_image_url = await self.live.upload_image(self.s.data_dir / "cover.jpg")
         title = title[:200]
@@ -359,6 +407,8 @@ class Orchestrator:
             loop = asyncio.get_running_loop()
             self.compositor.on_failure = lambda r: loop.call_soon_threadsafe(
                 lambda: asyncio.ensure_future(self.emergency_stop(f"compositor: {r}")))
+            if self.stage is not None:  # siapkan gambar dulu: kalau tidak, bibir mendahului suara di kalimat pertama
+                await asyncio.to_thread(self.stage.warm, self.compositor.w, self.compositor.h)
             self.compositor.start(push_address(stream))
         await self.live.start_session(sid, stream.get("domain_id", 0))
 
@@ -488,7 +538,7 @@ class Orchestrator:
         username = str(c.get("username") or c.get("user_name") or "kak").replace("\0", "")[:120]
         tri = triage(text)
         norm = " ".join(text.lower().split())
-        if tri.category == "question":
+        if tri.category == "question" and self.chat_reply:
             last = self._recent_questions.get(norm)
             if last is not None and self.clock() - last < DUPLICATE_WINDOW_SEC * self.s.time_scale:
                 tri = type(tri)("duplicate", 0)  # pertanyaan sama baru saja dijawab
@@ -499,6 +549,8 @@ class Orchestrator:
         # "seen": obrolan biasa, tidak perlu jawaban. Jangan "skipped": status itu masuk antrean admin.
         status = {"question": "queued", "greeting": "answered", "spam": "ignored", "abuse": "ignored",
                   "duplicate": "duplicate"}.get(tri.category, "seen")
+        if not self.chat_reply and status != "ignored":
+            status = "seen"
         with self.sm() as s:
             row = Comment(session_id=self.session_id, dedupe_key=key[:120], user_id=str(c.get("user_id") or "")[:64],
                           username=username, text=text, category=tri.category, status=status)
@@ -509,7 +561,15 @@ class Orchestrator:
         self.bus.publish({"type": "comment", "id": cid, "username": username, "text": text,
                           "category": tri.category, "status": status})
 
+        if not self.chat_reply:
+            return
         name = spoken_name(username)
+        feel = mood(text) if tri.category == "other" else None
+        if feel:
+            self._reaction = (feel, name, self.clock())  # hanya yang terbaru: orang juga menanggapi yang barusan
+            self._greeted.add(name)
+        if self.stage is not None and tri.category in ("question", "greeting", "other"):
+            self.stage.react({"laugh": "laugh", None: "notice" if tri.category == "question" else "nod"}.get(feel, "happy"))
         if name not in self._greeted and tri.category in ("greeting", "question", "other"):
             self._greeted.add(name)
             if tri.category != "question":  # penanya akan disebut namanya di jawaban
@@ -529,6 +589,9 @@ class Orchestrator:
                 res = ReplyResult(escalation_line(name), escalated=True, admin_note=f"mesin balasan gagal: {err_text(e)}")
             finally:
                 self._thinking.pop(cid, None)
+        if self.platform == "tiktok" and not res.escalated and "shopee" in res.text.lower():
+            res = ReplyResult(escalation_line(name), escalated=True, admin_note="jawabannya memakai kebijakan Shopee",
+                              rejected_draft=res.text, latency_ms=res.latency_ms)
         with self.sm() as s:
             c = s.get(Comment, cid)
             if c is None or c.status in ("manual", "ignored"):  # admin sudah menangani
@@ -596,6 +659,9 @@ class Orchestrator:
         while not self.queue.empty():
             sp = self.queue.get_nowait()
             if sp.kind in ("reply", "escalate"):
+                if not self.chat_reply:
+                    self._mark_skipped(sp.comment_id)
+                    continue
                 if self._handled_by_admin(sp.comment_id):
                     continue  # admin sudah menjawab atau mengabaikan selagi jawaban AI mengantre
                 if sp.received_mono and now - sp.received_mono > REPLY_MAX_AGE_SEC:
@@ -603,6 +669,13 @@ class Orchestrator:
                     continue
             return sp
         ts = self.s.time_scale
+        if self._reaction and now - self._last_reaction >= self.s.reaction_min_gap_sec * ts:
+            (feel, name, at), self._reaction = self._reaction, None
+            if now - at < REACTION_MAX_AGE_SEC * ts:
+                self._last_reaction = now
+                line = random.choice([x for x in REACTIONS[feel] if x != self._last_line])
+                self._last_line = line
+                return Spoken(PRIO_GREET, next(self.seq), "react", line.format(n=name))
         if self._greet_names and now - self._last_greet >= self.s.greet_min_gap_sec * ts:
             names, self._greet_names = self._greet_names[:3], self._greet_names[3:]
             self._last_greet = now
@@ -636,7 +709,8 @@ class Orchestrator:
     async def _write(self, item_id: int | None, kind: str, step: str | None = None) -> list[ScriptLine]:
         self._writing = kind
         try:
-            return await self.script.segment(item_id, kind, step=step)
+            lines = await self.script.segment(item_id, kind, step=step)
+            return [x for x in lines if self.platform != "tiktok" or "shopee" not in x.text.lower()]
         finally:
             self._writing = None
 
@@ -711,6 +785,8 @@ class Orchestrator:
                     c.latency_ms = int((self.clock() - sp.received_mono) * 1000 / self.s.time_scale) \
                         if sp.received_mono else None
             s.commit()
+        if self.stage is not None and sp.kind in ("reply", "escalate", "react"):
+            self.stage.react("nod" if sp.kind != "react" else "happy")
         if sp.kind == "reply":
             self.stats["answered"] += 1
             self.bus.publish({"type": "comment_update", "id": sp.comment_id, "status": "answered"})

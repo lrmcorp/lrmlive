@@ -62,6 +62,8 @@ class Settings:
     tiktok_service_id: str = field(default_factory=lambda: secret("TIKTOK_SERVICE_ID") or "")
     tiktok_redirect_url: str = field(default_factory=lambda: _env("TIKTOK_REDIRECT_URL", "") or "")
     tiktok_webhook_url: str = field(default_factory=lambda: _env("TIKTOK_WEBHOOK_URL", "") or "")
+    # TikTok tidak punya sesi uji. Tanpa nomor izin host AI dari TikTok, live hanya latihan di dashboard, tidak disiarkan.
+    tiktok_ai_live_approval_ref: str = field(default_factory=lambda: _env("TIKTOK_AI_LIVE_APPROVAL_REF", "") or "")
     order_sync_interval: int = field(default_factory=lambda: _int("ORDER_SYNC_INTERVAL", 300))
     comment_poll_interval: float = field(default_factory=lambda: _float("COMMENT_POLL_INTERVAL", 1.0))
 
@@ -101,6 +103,7 @@ class Settings:
     cta_every_sec: int = field(default_factory=lambda: _int("CTA_EVERY_SEC", 300))
     voucher_every_sec: int = field(default_factory=lambda: _int("VOUCHER_EVERY_SEC", 600))
     greet_min_gap_sec: int = field(default_factory=lambda: _int("GREET_MIN_GAP_SEC", 30))
+    reaction_min_gap_sec: int = field(default_factory=lambda: _int("REACTION_MIN_GAP_SEC", 12))
     max_reply_queue: int = field(default_factory=lambda: _int("MAX_REPLY_QUEUE", 8))
     # Pengali kecepatan untuk mode demo/simulasi (1.0 = waktu nyata).
     time_scale: float = field(default_factory=lambda: _float("TIME_SCALE", 1.0))
@@ -120,6 +123,18 @@ class Settings:
     @property
     def tiktok_app_secret(self) -> str | None:
         return secret("TIKTOK_APP_SECRET")
+
+    @property
+    def tiktok_stream_url(self) -> str:
+        return secret("TIKTOK_STREAM_URL") or ""
+
+    @property
+    def tiktok_stream_key(self) -> str:
+        return secret("TIKTOK_STREAM_KEY") or ""
+
+    @property
+    def is_rehearsal_tiktok(self) -> bool:
+        return not self.tiktok_ai_live_approval_ref.strip()
 
     @property
     def token_enc_key(self) -> str | None:

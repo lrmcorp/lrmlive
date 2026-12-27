@@ -139,12 +139,13 @@
   .side-foot { padding: .875rem; border-top: 1px solid rgb(226 232 240 / .8); background: rgb(248 250 252 / .8); display: grid; gap: .625rem; }
   .ucard { display: flex; align-items: center; gap: .625rem; padding: .625rem; border-radius: var(--r-xl); background: #fff;
            border: 1px solid var(--slate-200); text-decoration: none; color: inherit; min-height: 44px; }
-  .ucard:hover { border-color: var(--slate-300); }
+  .ucard[href]:hover { border-color: var(--slate-300); }
   .ucard b { display: block; font-size: .8125rem; color: var(--slate-900); }
   .ucard > span > span { font-size: .6875rem; color: var(--slate-500); font-weight: 500; }
   .ini { width: 2.25rem; height: 2.25rem; border-radius: var(--r-lg); background: var(--em-100); color: var(--em-800); display: grid; place-items: center;
          font-weight: 700; border: 1px solid var(--em-200); flex: none; }
   .ini.big { width: 3.5rem; height: 3.5rem; font-size: 1.125rem; border-radius: var(--r-xl); }
+  @media (min-width: 1024px) { #hdrLogout { display: none; } }  /* di layar lebar sudah ada di menu samping */
   .logout { color: var(--ro-700); border-color: var(--ro-200); }
   .side-foot .logout { width: 100%; font-size: .75rem; }
   .logout:hover:not(:disabled) { background: var(--ro-50); }
@@ -608,6 +609,7 @@
         <div class="hdr-r">
           <span class="clock" id="clock"></span>
           <span class="status" id="state" data-state="idle">Live belum berjalan</span>
+          <button type="button" class="btn logout" id="hdrLogout" data-action="logout" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-logout"/></svg>Keluar</button>
         </div>
         <div class="ctrls" id="ctrls">
           <button type="button" class="btn" id="pauseBtn" disabled><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-pause"/></svg><span>Jeda</span></button>
@@ -918,7 +920,7 @@
               <h2 id="usersTitle">Pengguna dashboard</h2>
               <button type="button" class="btn primary" id="addUserBtn"><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-plus"/></svg>Tambah akun</button>
             </div>
-            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan. Team Packing: hanya melihat pesanan yang perlu dikemas dan dikirim.</p>
+            <p class="hint pad">Pemilik: semua akses, termasuk mengatur akun dan menghubungkan toko. Admin piket: menjaga live, menjawab antrean, stop darurat, melihat pesanan dan laporan. Team Packing: hanya halaman pesanan, password diatur Pemilik.</p>
             <ul id="users"></ul>
             <p class="empty" id="usersState">Memuat akun...</p>
           </section>
@@ -999,7 +1001,7 @@
     <label class="check" id="uActiveRow"><input type="checkbox" id="uActive" checked> Akun aktif (bisa login)</label>
     <label class="lbl" for="uPw" id="uPwLbl">Password awal</label>
     <input id="uPw" type="text" autocomplete="new-password" minlength="10" spellcheck="false" aria-describedby="uPwHint">
-    <p class="hint" id="uPwHint">Minimal 10 karakter. Sampaikan langsung ke orangnya, lalu minta dia menggantinya.</p>
+    <p class="hint" id="uPwHint">Minimal 10 karakter. Sampaikan langsung ke orangnya, lalu minta dia menggantinya. Password Team Packing hanya bisa diganti Pemilik.</p>
     <p class="auth-err" id="userErr" role="alert" hidden></p>
     <div class="row end">
       <button type="button" class="btn" data-close>Batal</button>
@@ -1093,8 +1095,8 @@ function confirmAction(title, body, okLabel) {
 
 // Halaman dipilih lewat hash (#live, #pesanan, #laporan, #pengaturan, #akun), jadi tombol Kembali dan tautan langsung tetap jalan.
 const VIEWS = {live: "Pantau live", pesanan: "Audit pesanan", laporan: "Laporan", pengaturan: "Pengaturan", akun: "Akun"};
-// Team Packing: hanya pesanan dan akun sendiri. Server juga menolak alamat lain untuk peran ini.
-const PACKING_VIEWS = ["pesanan", "akun"];
+// Team Packing: hanya pesanan. Server juga menolak alamat lain untuk peran ini.
+const PACKING_VIEWS = ["pesanan"];
 const isPacking = () => ui.me?.role === "packing";
 const ALIAS = {toko: "pesanan", antrian: "live", komentar: "live", ucapan: "live"};
 function currentView() {
@@ -2045,7 +2047,10 @@ function setMe(me) {
   document.querySelectorAll(".owner-only").forEach((n) => { n.hidden = !owner; });
   $("notOwner").hidden = owner;
   document.querySelectorAll("a[data-view]").forEach((a) => { a.hidden = isPacking() && !PACKING_VIEWS.includes(a.dataset.view); });
-  $("tabbar").style.gridTemplateColumns = isPacking() ? "repeat(2, minmax(0, 1fr))" : "";
+  // Satu halaman saja: bilah menu ponsel tidak perlu, tombol Keluar pindah ke header.
+  $("tabbar").hidden = isPacking(); $("hdrLogout").hidden = !isPacking();
+  document.querySelector(".ucard").toggleAttribute("href", !isPacking());
+  if (!isPacking()) document.querySelector(".ucard").setAttribute("href", "#akun");
   $("ctrls").hidden = $("state").hidden = isPacking();
   // Team Packing langsung melihat yang perlu dikirim; peran lain mulai dari semua pesanan.
   pickStatus(document.querySelector(`.chipbtn[data-status="${isPacking() ? "READY_TO_SHIP,PROCESSED,RETRY_SHIP" : ""}"]`));

@@ -182,7 +182,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check(await pp.evaluate(async () => (await fetch('/api/users')).status) === 403, 'admin piket: /api/users answers 403');
   await pc.close();
 
-  // Team Packing: hanya pesanan dan akun sendiri, desktop dan ponsel
+  // Team Packing: hanya pesanan, desktop dan ponsel
   await page.click('#addUserBtn');
   await page.waitForSelector('#userDlg[open]');
   await page.fill('#uName', 'Tim Packing'); await page.fill('#uUser', 'packing'); await page.fill('#uPw', 'tim-packing-01');
@@ -202,11 +202,19 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
     await kp.waitForTimeout(6000);
     check(await kp.isVisible('#v-pesanan') && !(await kp.isVisible('#v-pengaturan')), `packing ${name}: opens Pesanan even from #pengaturan`);
     const menu = await kp.evaluate(() => [...document.querySelectorAll('a[data-view]')].filter((a) => a.offsetParent || a.getClientRects().length).map((a) => a.dataset.view).join());
-    check(menu === 'pesanan,akun', `packing ${name}: menu only shows ${menu}`);
+    check(menu === (name === 'desktop' ? 'pesanan' : ''), `packing ${name}: menu only shows "${menu}"`);
     check(!(await kp.isVisible('#stopBtn')) && !(await kp.isVisible('#state')), `packing ${name}: no live controls`);
     check((await kp.getAttribute('.chipbtn[aria-pressed=true]', 'data-status')).startsWith('READY_TO_SHIP'), `packing ${name}: starts at Perlu dikirim`);
     check(refused.length === 0, `packing ${name}: page asks for nothing it may not see (${refused.join(' ') || 'none'})`);
     await kp.screenshot({ path: OUT + `packing-${name}.png` });
+    await kp.evaluate(() => { location.hash = '#akun'; });
+    await kp.waitForTimeout(300);
+    check(await kp.isVisible('#v-pesanan') && !(await kp.isVisible('#v-akun')), `packing ${name}: #akun stays on Pesanan`);
+    const out = kp.locator('[data-action=logout]:visible');
+    check(await out.count() === 1, `packing ${name}: exactly one Keluar button`);
+    await out.click();
+    await kp.waitForSelector('#login:not([hidden])');
+    ok(`packing ${name}: Keluar returns to login`);
     await kc.close();
   }
   await page.click('#auditBtn');

@@ -92,7 +92,7 @@ def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
 ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Team Packing"}
 # Team Packing hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
 PACKING_OK = {("GET", "/api/orders"), ("GET", "/api/orders.csv"), ("GET", "/api/orders/rekap"), ("GET", "/api/shops"),
-              ("POST", "/api/orders/sync"), ("POST", "/api/password")}
+              ("POST", "/api/orders/sync")}
 USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 # Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
 _DUMMY_HASH = hash_password(secrets.token_hex(8))

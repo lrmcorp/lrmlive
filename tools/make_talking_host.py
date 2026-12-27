@@ -11,7 +11,7 @@ bobot InsightFace bawaan Ditto hanya untuk non-komersial.
     #                           -> BOBOT/aux_models/
     pip install torch onnxruntime mediapipe opencv-python-headless librosa scipy einops imageio colored filetype
     python tools/make_talking_host.py --ditto DITTO --weights BOBOT \
-        --source tools/host_assets/host2-duduk.jpg --audio suara.wav --out host.mp4
+        --source tools/host_assets/host2-duduk.jpg --audio suara.wav --trait ceria --out host.mp4
 
 Tanpa GPU kira-kira 1,7 detik per gambar (video 25 gambar per detik), jadi hanya
 untuk membuat contoh. Untuk menjawab chat langsung perlu GPU NVIDIA.
@@ -25,6 +25,13 @@ import types
 import numpy as np
 
 EMOSI = {"marah": 0, "senang": 3, "netral": 4, "sedih": 5, "terkejut": 6}
+# sifat host: emosi, gerak kepala, ekspresi wajah, bukaan mulut, jeda kedipan (gambar)
+SIFAT = {
+    "biasa": dict(emotion="senang", head=1.0, face=.85, mouth=.68, blink=(45, 105)),
+    "kalem": dict(emotion="netral", head=.65, face=.6, mouth=.6, blink=(70, 130)),
+    "ceria": dict(emotion="senang", head=1.4, face=1.0, mouth=.74, blink=(35, 80)),
+    "lembut": dict(emotion="senang", head=.8, face=.8, mouth=.6, blink=(55, 110)),
+}
 BIBIR = [6, 12, 14, 17, 19, 20]
 MATA = [11, 13, 15, 16, 18]
 OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148,
@@ -46,13 +53,13 @@ def speech_level(audio, frames):
     return np.convolve(np.pad(level, 2, mode="edge"), np.ones(5) / 5, "valid")
 
 
-def blinks(frames, length, seed=5):
+def blinks(frames, length, gap, seed=5):
     """Kedipan tidak teratur, sesekali ganda. {nomor gambar: langkah kedipan}"""
     rng = np.random.default_rng(seed)
     out, i = {}, 26
     while i < frames - length - 1:
         out.update({i + j: j for j in range(length)})
-        i += length + int(rng.integers(3, 8) if rng.random() < .18 else rng.integers(45, 105))
+        i += length + int(rng.integers(3, 8) if rng.random() < .18 else rng.integers(*gap))
     return out
 
 
@@ -142,11 +149,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("ditto", "weights", "source", "audio", "out"):
         ap.add_argument("--" + name, required=True)
-    ap.add_argument("--emotion", choices=EMOSI, default="senang")
-    ap.add_argument("--mouth", type=float, default=.68, help="besar bukaan mulut, 1 = asli dari model")
+    ap.add_argument("--trait", choices=SIFAT, default="biasa", help="sifat host: cara bergerak dan berekspresi")
     ap.add_argument("--limit", type=int, default=0, help="hanya N gambar pertama, untuk uji cepat")
     ap.add_argument("--seed", type=int, default=3)
     a = ap.parse_args()
+    trait = SIFAT[a.trait]
 
     device = load_ditto(a.ditto)
     import cv2
@@ -196,7 +203,7 @@ def main():
     frames = len(feat)
     cond = ConditionHandler(**cond_c)
     cond.setup({"x_s_info_lst": [src], "eye_open_lst": [info["eye_open"]], "eye_ball_lst": [info["eye_ball"]],
-                "sc": src["kp"].flatten()}, EMOSI[a.emotion])
+                "sc": src["kp"].flatten()}, EMOSI[trait["emotion"]])
     a2m = Audio2Motion(lmdm_c)
     a2m.setup(cond.x_s_info_0, overlap_v2=10, fix_kp_cond=1, fix_kp_cond_dim=[0, 202], sampling_timesteps=50,
               smo_k_d=3, v_min_max_for_clip=dflt["v_min_max_for_clip"])
@@ -220,7 +227,7 @@ def main():
     lip[BIBIR], eye[MATA] = 1, 1
     lip, eye = lip.reshape(1, -1), eye.reshape(1, -1)
     lids = dflt["delta_eye_arr"]
-    blink = blinks(frames, len(lids))
+    blink = blinks(frames, len(lids), trait["blink"])
     gaze = [bin66_to_degree(src["yaw"]).item(), bin66_to_degree(src["pitch"]).item()]
     stitch, warp, dec = StitchNetwork(**stitch_c.get("stitch_network_cfg", stitch_c)), WarpF3D(warp_c), DecodeF3D(dec_c)
     x_s = transform_keypoint(src)
@@ -235,8 +242,9 @@ def main():
         m = motion[i]
         x = {"scale": src["scale"], "kp": src["kp"], "t": src["t"] + m["t"] - t0}
         for k, gain in zip(keys, (.75, 1.35, 1.5)):
-            x[k] = np.array([bin66_to_degree(src[k]).item() + (pose[k][i] - mid[k]) * gain], np.float32)
-        x["exp"] = src["exp"] + (m["exp"] - rest) * (lip * a.mouth * (.3 + .7 * level[i]) + (1 - lip) * (1 - eye) * .85)
+            x[k] = np.array([bin66_to_degree(src[k]).item() + (pose[k][i] - mid[k]) * gain * trait["head"]], np.float32)
+        gain = lip * trait["mouth"] * (.3 + .7 * level[i]) + (1 - lip) * (1 - eye) * trait["face"]
+        x["exp"] = src["exp"] + (m["exp"] - rest) * gain
         if i in blink:
             x["exp"] = x["exp"] * (1 - eye) + (src["exp"] + lids[blink[i]][None]) * eye
         x = {k: np.asarray(v, np.float32) for k, v in _fix_gaze(gaze, x).items()}

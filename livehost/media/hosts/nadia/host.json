@@ -15,6 +15,27 @@
     "Menurutku ini yang perlu Kakak tahu.",
     "Silakan tanya, aku jawab satu-satu."
   ],
+  "answering": "Jawab tegas dan padat, sebutkan alasannya, tanpa basa-basi panjang.",
+  "explaining": "Buka dengan hal yang perlu diperhatikan saat memilih, lalu tunjukkan bagian barang yang menjawabnya.",
+  "checking": "Kak {n}, untuk yang ini aku konfirmasi ke admin dulu, sebentar ya.",
+  "reactions": {
+    "laugh": [
+      "Kak {n}, itu tadi lucu juga.",
+      "Hehe, boleh juga candaannya, Kak {n}."
+    ],
+    "love": [
+      "Terima kasih, Kak {n}, itu berarti sekali.",
+      "Makasih Kak {n}, senang mendengarnya."
+    ],
+    "thanks": [
+      "Sama-sama, Kak {n}, aku siap bantu.",
+      "Silakan, Kak {n}, sama-sama."
+    ],
+    "buy": [
+      "Terima kasih, Kak {n}.",
+      "Makasih atas belanjanya, Kak {n}."
+    ]
+  },
   "pitch": 0.93,
   "head": [
     363,

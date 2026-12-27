@@ -252,7 +252,8 @@ def profile(cid: str) -> dict:
         return {}
     return {"group": h.group, "details": [
         ["Wajah", h.face], ["Rambut", h.hair], ["Pakaian", h.outfit],
-        ["Sifat", h.personality], ["Cara bicara", h.speech], ["Kalimat khas", " ".join(h.phrases)]]}
+        ["Sifat", h.personality], ["Cara bicara", h.speech], ["Cara menjawab", h.answering],
+        ["Cara menjelaskan produk", h.explaining], ["Kalimat khas", " ".join(h.phrases)]]}
 
 
 @lru_cache(maxsize=16)

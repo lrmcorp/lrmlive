@@ -15,6 +15,27 @@
     "Pertanyaan bagus, Kak.",
     "Ada lagi yang mau ditanyakan?"
   ],
+  "answering": "Jawab intinya dalam satu kalimat, lalu satu langkah atau alasan yang runtut.",
+  "explaining": "Jelaskan berurutan: bahan atau isi, cara pakai, lalu perawatannya, hanya yang ada di fakta.",
+  "checking": "Kak {n}, supaya akurat, aku pastikan ke admin dulu ya.",
+  "reactions": {
+    "laugh": [
+      "Hehe, Kak {n} ada-ada saja.",
+      "Kak {n}, aku sampai lupa tadi mau jelasin apa."
+    ],
+    "love": [
+      "Terima kasih ya, Kak {n}.",
+      "Kak {n} baik sekali, aku senang bacanya."
+    ],
+    "thanks": [
+      "Sama-sama Kak {n}, senang bisa bantu.",
+      "Dengan senang hati, Kak {n}."
+    ],
+    "buy": [
+      "Terima kasih banyak, Kak {n}.",
+      "Makasih Kak {n}, sudah belanja di sini."
+    ]
+  },
   "pitch": 0.95,
   "head": [
     370,

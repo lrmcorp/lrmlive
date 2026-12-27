@@ -15,6 +15,27 @@
     "Lucu banget kan, Kak?",
     "Aku bacain komentarnya ya, Kak."
   ],
+  "answering": "Puji rasa ingin tahunya sesekali, jawab ringan, lalu beri semangat.",
+  "explaining": "Ceritakan kesan pertama melihat barangnya, lalu detail yang bikin gemas.",
+  "checking": "Kak {n}, sebentar ya, aku tanya admin dulu biar jawabannya pas.",
+  "reactions": {
+    "laugh": [
+      "Hihi, Kak {n} mah lucu pisan.",
+      "Ih, Kak {n}, aku jadi ketawa terus."
+    ],
+    "love": [
+      "Hatur nuhun, Kak {n}, bageur pisan.",
+      "Aw, Kak {n} manis banget, makasih ya."
+    ],
+    "thanks": [
+      "Sami-sami ya, Kak {n}, hihi.",
+      "Kak {n}, sama-sama, semangat ya hari ini."
+    ],
+    "buy": [
+      "Hore, hatur nuhun Kak {n}!",
+      "Yeay, makasih ya Kak {n}!"
+    ]
+  },
   "pitch": 1.03,
   "head": [
     381,

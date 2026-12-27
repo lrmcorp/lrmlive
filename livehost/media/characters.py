@@ -42,6 +42,10 @@ class Host:
     personality: str
     speech: str
     phrases: tuple[str, ...]
+    answering: str  # cara menjawab penonton
+    explaining: str  # cara menjelaskan produk
+    checking: str  # kalimat saat harus bertanya ke admin
+    reactions: dict[str, list[str]]  # tanggapan spontan: laugh, love, thanks, buy
     pitch: float  # tinggi suara kalau memakai satu model Piper untuk semua host
     voice: str  # id suara ElevenLabs
     head: tuple[int, int, int]  # x tengah wajah, y mata, lebar wajah
@@ -78,6 +82,8 @@ def persona(cast) -> str:
         style = " ".join(x for x in (getattr(c, "personality", ""), getattr(c, "speech", "")) if x)
         lines.append(f"  Sifat dan cara bicara: {style or 'Ramah, sopan, dan bersemangat, dengan bahasa Indonesia sehari-hari.'}")
         if isinstance(c, Host):
+            lines.append(f"  Cara menjawab: {c.answering}")
+            lines.append(f"  Cara menjelaskan produk: {c.explaining}")
             lines.append("  Kalimat khas, dipakai sesekali dan divariasikan: " + " ".join(f'"{p}"' for p in c.phrases))
             lines.append(f"  Penampilan di layar: {c.look}. Rambut: {c.hair} Pakaian: {c.outfit}")
     lines += ["- Pertanyaan ringan tentang nama atau penampilan boleh dijawab dari bagian ini tanpa FAKTA. Jangan mengarang "

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
+from ..brain import manners
 from ..brain.replies import REACTIONS, ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
 from ..brain.triage import mood, triage
@@ -202,6 +203,7 @@ class Orchestrator:
         self.stage = speaker.avatar if hasattr(speaker.avatar, "set_cast") else None
         self._style_base = (replies.system, script.system)
         self._persona = ""
+        self._manners = manners.BASELINE
         with sm() as s:
             row = s.get(AppSetting, "chat_reply")
         self.chat_reply = row is None or row.value == "1"  # False: satu arah, chat dicatat tapi tidak dijawab
@@ -272,7 +274,7 @@ class Orchestrator:
 
     def _set_prompts(self) -> None:
         reply, script = self._style_base
-        extra = self._persona + (TIKTOK_PROMPT if self.platform == "tiktok" else "")
+        extra = self._persona + self._manners + (TIKTOK_PROMPT if self.platform == "tiktok" else "")
         self.replies.system = reply + extra
         self.script.system = script + extra + ("" if self.chat_reply else ONE_WAY_PROMPT)
 
@@ -314,6 +316,12 @@ class Orchestrator:
         if self.running:
             remember_cast(self.sm, ids)
         self.bus.publish({"type": "character"})
+
+    def _coming_host(self):
+        """Host yang akan mengucapkan kalimat berikutnya, supaya tanggapan spontan memakai gayanya sendiri."""
+        if self.cast:
+            return CHARACTERS[self.cast[self._turn % len(self.cast)]]
+        return CHARACTERS.get((self.host or {}).get("id"))
 
     def _next_speaker(self) -> str | None:
         """Live berdua: tiap kalimat berganti orang."""
@@ -375,6 +383,9 @@ class Orchestrator:
 
     async def start(self, title: str, cover_image_url: str = "", description: str = "Live dengan host AI") -> int:
         shop_id = self.shop_id
+        # Dipelajari sekali per live supaya prompt tetap sama sepanjang live dan bisa di-cache.
+        self._manners = await asyncio.to_thread(manners.learn, self.sm, self.s.data_dir)
+        self._set_prompts()
         if self.stage is not None:
             self._apply_cast(self.plan.pick(self.sm, shop_id))
             if shop_id:  # latihan tanpa toko tidak mengunci host
@@ -667,13 +678,17 @@ class Orchestrator:
                 if sp.received_mono and now - sp.received_mono > REPLY_MAX_AGE_SEC:
                     self._mark_skipped(sp.comment_id)
                     continue
+                host = self._coming_host()
+                if sp.kind == "escalate" and host and sp.asked:
+                    sp.text = host.checking.format(n=spoken_name(sp.asked["username"]))
             return sp
         ts = self.s.time_scale
         if self._reaction and now - self._last_reaction >= self.s.reaction_min_gap_sec * ts:
             (feel, name, at), self._reaction = self._reaction, None
             if now - at < REACTION_MAX_AGE_SEC * ts:
                 self._last_reaction = now
-                line = random.choice([x for x in REACTIONS[feel] if x != self._last_line])
+                host = self._coming_host()
+                line = random.choice([x for x in (host.reactions if host else REACTIONS)[feel] if x != self._last_line])
                 self._last_line = line
                 return Spoken(PRIO_GREET, next(self.seq), "react", line.format(n=name))
         if self._greet_names and now - self._last_greet >= self.s.greet_min_gap_sec * ts:

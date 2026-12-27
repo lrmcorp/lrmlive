@@ -15,6 +15,27 @@
     "Matur nuwun sudah mampir, Kak.",
     "Pelan-pelan saja pilihnya, Kak."
   ],
+  "answering": "Sambut pertanyaannya dengan halus, jawab pelan dan lengkap, lalu persilakan bertanya lagi.",
+  "explaining": "Ajak penonton melihat barangnya dulu, baru ceritakan detailnya satu per satu dengan tenang.",
+  "checking": "Nyuwun sewu Kak {n}, aku tanyakan ke admin dulu nggih, ditunggu sebentar.",
+  "reactions": {
+    "laugh": [
+      "Hehe, Kak {n} lucu nggih.",
+      "Aduh, Kak {n}, aku jadi senyum-senyum sendiri."
+    ],
+    "love": [
+      "Matur nuwun nggih, Kak {n}, manis sekali.",
+      "Kak {n} baik sekali, matur nuwun."
+    ],
+    "thanks": [
+      "Sami-sami, Kak {n}.",
+      "Sama-sama Kak {n}, matur nuwun sudah mampir."
+    ],
+    "buy": [
+      "Matur nuwun sanget, Kak {n}!",
+      "Makasih banyak nggih, Kak {n}."
+    ]
+  },
   "pitch": 0.965,
   "head": [
     370,

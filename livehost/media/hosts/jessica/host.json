@@ -15,6 +15,27 @@
     "Nah, ini dia nih, Kak.",
     "Gas checkout, Kak!"
   ],
+  "answering": "Jawab cepat dengan energi tinggi, boleh satu candaan sopan, lalu balik bertanya ke penonton.",
+  "explaining": "Buat penasaran dulu, lalu sebut kelebihan barangnya dalam potongan kalimat pendek.",
+  "checking": "Waduh Kak {n}, pertanyaan mantap! Aku cek ke admin dulu ya, jangan ke mana-mana.",
+  "reactions": {
+    "laugh": [
+      "Hahaha, Kak {n} kocak banget!",
+      "Aduh Kak {n}, jangan bikin aku ngakak dong!"
+    ],
+    "love": [
+      "Ih, Kak {n} manis banget, makasih!",
+      "Wah, makasih Kak {n}, langsung semangat nih!"
+    ],
+    "thanks": [
+      "Sama-sama Kak {n}, sering-sering mampir ya!",
+      "Yoi Kak {n}, sama-sama!"
+    ],
+    "buy": [
+      "Asyik, makasih Kak {n}!",
+      "Mantap Kak {n}, makasih banyak!"
+    ]
+  },
   "pitch": 1.06,
   "head": [
     376,

@@ -53,14 +53,44 @@ def speech_level(audio, frames):
     return np.convolve(np.pad(level, 2, mode="edge"), np.ones(5) / 5, "valid")
 
 
-def blinks(frames, length, gap, seed=5):
-    """Kedipan tidak teratur, sesekali ganda. {nomor gambar: langkah kedipan}"""
+# Seberapa tertutup kelopak di tiap gambar: menutup cepat, membuka lebih pelan (0,28 detik, seperti manusia).
+KEDIP = (.35, .9, 1, .8, .45, .18, .05)
+
+
+def eye_track(frames, gap, seed=5):
+    """Arah pandang (x, y) dan kelopak (0..1) per gambar.
+
+    Mata manusia melompat lalu menetap, sesekali melirik turun ke chat, dan sering berkedip saat pandangan berpindah.
+    """
     rng = np.random.default_rng(seed)
-    out, i = {}, 26
-    while i < frames - length - 1:
-        out.update({i + j: j for j in range(length)})
-        i += length + int(rng.integers(3, 8) if rng.random() < .18 else rng.integers(*gap))
-    return out
+    gaze, lids = np.zeros((frames, 2)), np.zeros(frames)
+    look, now, i = np.zeros(2), np.zeros(2), 0
+    away = int(rng.integers(50, 90))
+    while i < frames:
+        n = int(rng.integers(9, 28))
+        look = rng.normal(0, (1.5, .8))
+        if i >= away and i + n < frames - 12:
+            look = np.array([rng.uniform(-11, 7), rng.uniform(-14, -5)])
+            away = i + n + int(rng.integers(70, 130))
+        for k in range(i, min(i + n, frames)):
+            now = now + (look - now) * .68
+            gaze[k] = now
+        i += n
+    i = int(rng.integers(15, 30))
+    while i < frames - len(KEDIP):
+        lids[i:i + len(KEDIP)] = np.maximum(lids[i:i + len(KEDIP)], np.array(KEDIP) * rng.uniform(.82, 1))
+        i += int(rng.integers(9, 14) if rng.random() < .15 else rng.integers(*gap))
+    return gaze, lids
+
+
+def eye_offset(x, y):
+    """Geser bola mata dan kelopak. x > 0 ke kanan layar, y < 0 ke bawah."""
+    d = np.zeros((21, 3), np.float32)
+    d[11, 0] = x * (.0007 if x > 0 else .001)
+    d[15, 0] = x * (.001 if x > 0 else .0007)
+    d[[11, 15], 1] = -y * .0005
+    d[[13, 16], 1] = -y * .00015
+    return d.reshape(1, -1)
 
 
 def load_ditto(path):
@@ -226,8 +256,11 @@ def main():
     lip, eye = np.zeros((21, 3), np.float32), np.zeros((21, 3), np.float32)
     lip[BIBIR], eye[MATA] = 1, 1
     lip, eye = lip.reshape(1, -1), eye.reshape(1, -1)
-    lids = dflt["delta_eye_arr"]
-    blink = blinks(frames, len(lids), trait["blink"])
+    shut = np.asarray(dflt["delta_eye_arr"])
+    shut = shut[np.abs(shut).reshape(len(shut), -1).max(1).argmax()].reshape(1, -1)
+    look, lids = eye_track(frames, trait["blink"], a.seed)
+    follow = np.hanning(17) / np.hanning(17).sum()  # kepala menyusul mata, lebih pelan dan lebih kecil
+    turn = np.stack([np.convolve(np.pad(look[:, k], 8, mode="edge"), follow, "valid") for k in (0, 1)], 1)
     gaze = [bin66_to_degree(src["yaw"]).item(), bin66_to_degree(src["pitch"]).item()]
     stitch, warp, dec = StitchNetwork(**stitch_c.get("stitch_network_cfg", stitch_c)), WarpF3D(warp_c), DecodeF3D(dec_c)
     x_s = transform_keypoint(src)
@@ -245,8 +278,9 @@ def main():
             x[k] = np.array([bin66_to_degree(src[k]).item() + (pose[k][i] - mid[k]) * gain * trait["head"]], np.float32)
         gain = lip * trait["mouth"] * (.3 + .7 * level[i]) + (1 - lip) * (1 - eye) * trait["face"]
         x["exp"] = src["exp"] + (m["exp"] - rest) * gain
-        if i in blink:
-            x["exp"] = x["exp"] * (1 - eye) + (src["exp"] + lids[blink[i]][None]) * eye
+        x["yaw"], x["pitch"] = x["yaw"] - .22 * turn[i, 0], x["pitch"] - .28 * turn[i, 1]
+        lively = (m["exp"] - rest) * .45 + eye_offset(*look[i]) * (1 - lids[i]) + shut * lids[i]
+        x["exp"] = x["exp"] + lively * eye
         x = {k: np.asarray(v, np.float32) for k, v in _fix_gaze(gaze, x).items()}
         ff.stdin.write(paste(draw(stitch(x_s, transform_keypoint(x)))).tobytes())
         if i % 25 == 24:

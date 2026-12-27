@@ -23,8 +23,19 @@ def test_silent_audio_does_not_break():
 
 
 @pytest.mark.parametrize("trait", talking.SIFAT)
-def test_every_trait_blinks_within_the_clip(trait):
+def test_eyes_move_and_blink_like_a_person(trait):
     t = talking.SIFAT[trait]
     assert t["emotion"] in talking.EMOSI
-    found = talking.blinks(500, 15, t["blink"])
-    assert found and max(found) < 500 and set(found.values()) == set(range(15))
+    look, lids = talking.eye_track(1000, t["blink"])
+    assert len(look) == len(lids) == 1000 and np.isfinite(look).all()
+    assert (np.abs(np.diff(look[:, 0])).reshape(-1, 27).max(1) > 0).all()  # tidak pernah menatap beku
+    assert np.abs(look).max() < 20 and (look[:, 1] < -4).any()  # sesekali melirik chat
+    closed = lids > .5
+    starts = np.flatnonzero(np.diff(closed.astype(int)) == 1)
+    assert 5 <= len(starts) <= 30  # 8 sampai 45 kedipan per menit
+    assert closed.sum() / len(starts) <= 5  # tertutup paling lama 0,2 detik
+
+
+def test_short_clip_does_not_break_the_eyes():
+    look, lids = talking.eye_track(3, (45, 105))
+    assert look.shape == (3, 2) and not lids.any()

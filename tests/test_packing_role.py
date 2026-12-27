@@ -1,4 +1,4 @@
-"""Peran Team Packing: hanya pesanan. Alamat lain ditolak server, bukan hanya disembunyikan di layar."""
+"""Peran Super Admin 1: hanya pesanan. Alamat lain ditolak server, bukan hanya disembunyikan di layar."""
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -17,19 +17,18 @@ def pair(settings, sm, monkeypatch):
     app = create_app(Ctx(settings, sm, EventBus(), None))
     own, pack = TestClient(app), TestClient(app)
     assert own.post("/api/login", json={"password": "rahasia-panjang"}).status_code == 200
-    r = own.post("/api/users", json={"username": "packing", "name": "Tim Packing", "role": "packing", "password": PW})
-    assert r.status_code == 201 and r.json()["role_label"] == "Team Packing"
+    r = own.post("/api/users", json={"username": "packing", "name": "Super Admin 1", "role": "packing", "password": PW})
+    assert r.status_code == 201 and r.json()["role_label"] == "Super Admin 1"
     assert pack.post("/api/login", json={"username": "packing", "password": PW}).status_code == 200
     return app, own, pack, r.json()["id"]
 
 
-def test_packing_sees_orders_and_own_account(pair):
+def test_packing_sees_orders_only(pair):
     _, _, pack, _ = pair
     for path in ("/api/orders", "/api/orders.csv", "/api/orders/rekap", "/api/shops"):
         assert pack.get(path).status_code == 200, path
     assert pack.get("/api/me").json()["user"]["role"] == "packing"
     assert pack.post("/api/orders/sync").status_code == 409  # sampai ke fungsi sinkron: belum ada toko
-    assert pack.post("/api/password", json={"current": PW, "new": "tim-packing-02"}).status_code == 200
 
 
 def test_every_other_route_is_refused(pair):
@@ -57,6 +56,14 @@ def test_live_stream_is_refused(pair):
     with pytest.raises(WebSocketDisconnect) as e, pack.websocket_connect("/ws") as ws:
         ws.receive_json()
     assert e.value.code == 1008
+
+
+def test_only_owner_changes_packing_password(pair):
+    _, own, pack, uid = pair
+    assert pack.post("/api/password", json={"current": PW, "new": "tim-packing-02"}).status_code == 403
+    assert own.patch(f"/api/users/{uid}", json={"password": "tim-packing-02"}).status_code == 200
+    assert pack.get("/api/orders").status_code == 401  # login lama ikut keluar
+    assert pack.post("/api/login", json={"username": "packing", "password": "tim-packing-02"}).status_code == 200
 
 
 def test_role_change_applies_at_once(pair):

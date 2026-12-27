@@ -89,10 +89,10 @@ def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
     return int(parts[0]), int(parts[1])
 
 
-ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Team Packing"}
-# Team Packing hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
+ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Super Admin 1"}  # kunci "packing" tersimpan di database, jangan diubah
+# Super Admin 1 hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
 PACKING_OK = {("GET", "/api/orders"), ("GET", "/api/orders.csv"), ("GET", "/api/orders/rekap"), ("GET", "/api/shops"),
-              ("POST", "/api/orders/sync"), ("POST", "/api/password")}
+              ("POST", "/api/orders/sync")}
 USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 # Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
 _DUMMY_HASH = hash_password(secrets.token_hex(8))
@@ -302,7 +302,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         if u is None:
             raise HTTPException(401, "Belum login")
         if u.role == "packing" and (request.method, request.url.path) not in PACKING_OK:
-            raise HTTPException(403, "Akun Team Packing hanya bisa membuka pesanan")
+            raise HTTPException(403, "Akun Super Admin 1 hanya bisa membuka pesanan")
         return u
 
     def owner(u: AdminUser = Depends(auth)) -> AdminUser:

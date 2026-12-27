@@ -1029,7 +1029,7 @@ const STATUS = {new: ["baru", ""], queued: ["menunggu jawaban AI", "info"], answ
   skipped: ["terlewat", "bad"], duplicate: ["pertanyaan ulang", ""], seen: ["tidak perlu dijawab", ""]};
 // "duplicate" sudah tampil sebagai status "pertanyaan ulang", jadi kategorinya tidak ditulis dua kali.
 const CATEGORY = {question: "pertanyaan", greeting: "sapaan", spam: "spam", abuse: "kasar", other: "obrolan", duplicate: ""};
-const KIND = {script: ["naskah", ""], reply: ["jawaban", "ok"], greet: ["sapaan", ""], react: ["tanggapan", ""], cta: ["ajakan beli", "info"],
+const KIND = {script: ["naskah", ""], topic: ["obrolan", ""], reply: ["jawaban", "ok"], greet: ["sapaan", ""], react: ["tanggapan", ""], cta: ["ajakan beli", "info"],
   voucher: ["voucher", "info"], manual: ["teks admin", "info"], escalate: ["diteruskan ke admin", "warn"], system: ["sistem", ""]};
 const QUEUE_NOTE = {escalated: "AI tidak menemukan jawabannya di basis pengetahuan.",
   skipped: "Menunggu lebih dari 45 detik tanpa dijawab lisan."};
@@ -1766,7 +1766,7 @@ $("pvBig").onclick = () => $("screenDlg").showModal();
 
 const DOING = {off: ["Belum live", ""], speaking: ["Sedang bicara", "ok"], thinking: ["Menyiapkan jawaban", "info"],
   writing: ["Menulis naskah", "info"], waiting: ["Menunggu giliran bicara", ""], paused: ["Dijeda", "warn"]};
-const WRITING = {detail: "penjelasan produk", cta: "ajakan beli", voucher: "info voucher", clip: "komentar klip produk", break: "obrolan ringan"};
+const WRITING = {detail: "penjelasan produk", topic: "topik obrolan", demo: "langkah demo", cta: "ajakan beli", voucher: "info voucher", clip: "komentar klip produk", break: "obrolan ringan"};
 const asked = (q) => `Kak ${q.username}: \u201c${q.text}\u201d`;
 function renderNow(a) {
   const [label, tone] = DOING[a.doing] || [a.doing, ""];

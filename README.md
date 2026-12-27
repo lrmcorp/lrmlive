@@ -31,7 +31,7 @@ Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm cla
 | `livehost/brain/script.py` | Naskah per segmen (detail, klip, CTA, voucher, jeda), gaya dari transkrip, anti-ulang 2 jam | Komponen 2 |
 | `livehost/brain/replies.py`, `triage.py` | Pilih komentar, jawab dari fakta, sebut nama, teruskan ke admin bila tidak tahu | Komponen 3 |
 | `livehost/brain/validator.py` | Penjaga deterministik: angka, promo, stok, retur, klaim harus ada di fakta | Aturan 1 |
-| `livehost/show/orchestrator.py` | Rotasi produk, klip demo, sapaan, CTA, voucher, prioritas, potong naskah untuk jawaban, stop darurat | Komponen 4 |
+| `livehost/show/orchestrator.py` | Rotasi produk, klip demo, obrolan tanpa jeda, sapaan, CTA, voucher, menyambung pertanyaan ke obrolan, stop darurat | Komponen 4 |
 | `livehost/media/compositor.py` | Avatar + klip + banner + label AI konstan di setiap frame -> RTMP | Aturan 2 & 3 |
 | `livehost/media/speech.py` | Adapter TTS (Piper) dan avatar (LiveTalking) | Pendukung |
 | `livehost/media/characters.py`, `stage.py` | 8 host wanita realistis buatan AI di studio, sendirian atau berdua, tanpa GPU, gerak mulut dari suara | Aturan 3, 4 & 5 |

@@ -54,6 +54,7 @@ class ScriptEngine:
     def __init__(self, llm: LLM, kb: KnowledgeBase, guard: RepetitionGuard, style: str = "", effort: str = "medium"):
         self.llm, self.kb, self.guard, self.effort = llm, kb, guard, effort
         self.system = script_system(style)
+        self.pending = list  # kalimat yang sudah ditulis tetapi belum diucapkan
 
     async def segment(self, item_id: int | None, segment: str = "detail", attempts: int = 2,
                       step: str | None = None) -> list[ScriptLine]:
@@ -62,12 +63,13 @@ class ScriptEngine:
         if step:
             pack.facts.append(Fact("demo:langkah", f"Langkah demo yang sedang tampil di layar: {step}"))
         for _ in range(attempts):
+            pending = self.pending()
             payload = {
                 "task": "script",
                 "segment": segment,
                 "item_id": item_id,
                 "facts": pack.render(),
-                "recent_utterances": self.guard.recent(),
+                "recent_utterances": self.guard.recent() + pending,
             }
             try:
                 out = await self.llm.json(self.system, json.dumps(payload, ensure_ascii=False), SCRIPT_SCHEMA,
@@ -85,7 +87,8 @@ class ScriptEngine:
                 if not check.ok:
                     log.info("Kalimat naskah dibuang (validator): %s | %s", text, check.reasons)
                     continue
-                if self.guard.is_repeat(text):
+                queued = pending + [x.text for x in lines]
+                if self.guard.is_repeat(text) or any(similarity(text, q) >= self.guard.threshold for q in queued):
                     log.info("Kalimat naskah dibuang (berulang): %s", text)
                     continue
                 kind = "cta" if segment == "cta" else "voucher" if segment == "voucher" else "script"

@@ -90,4 +90,4 @@ def test_live_uses_the_hosts_own_lines_and_learned_habits(settings, sm):
         said = list(s.scalars(select(Utterance)))
     laras = CHARACTERS["laras"]
     assert any(u.kind == "react" and u.text in [x.format(n="tono") for x in laras.reactions["laugh"]] for u in said)
-    assert any(u.kind == "escalate" and u.text == laras.checking.format(n="joko") for u in said)
+    assert any(u.kind == "escalate" and u.text.endswith(" " + laras.checking.format(n="joko")) for u in said)

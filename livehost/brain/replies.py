@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from ..kb.store import FactPack, KnowledgeBase
@@ -17,7 +18,7 @@ from .validator import validate
 
 log = logging.getLogger(__name__)
 
-MAX_REPLY_CHARS = 500  # prompt meminta 35 kata; jauh di atas itu berarti model dipancing atau melantur
+MAX_REPLY_CHARS = 500  # prompt meminta 45 kata; jauh di atas itu berarti model dipancing atau melantur
 
 
 def escalation_line(username: str) -> str:
@@ -49,6 +50,7 @@ class ReplyEngine:
     def __init__(self, llm: LLM, kb: KnowledgeBase, style: str = "", effort: str = "low"):
         self.llm, self.kb, self.effort = llm, kb, effort
         self.system = reply_system(style)
+        self.openings: deque[str] = deque(maxlen=5)  # supaya cara menyambung ke pertanyaan tidak itu-itu saja
 
     async def answer(self, username: str, comment: str, focus_item_id: int | None) -> ReplyResult:
         t0 = time.monotonic()
@@ -59,6 +61,7 @@ class ReplyEngine:
             "comment": comment,
             "focus_item_id": focus_item_id,
             "facts": pack.render(),
+            "recent_openings": list(self.openings),
         }
         try:
             out = await self.llm.json(self.system, json.dumps(payload, ensure_ascii=False), REPLY_SCHEMA,
@@ -76,7 +79,7 @@ class ReplyEngine:
         if username.lower() in draft.lower() and name.lower() != username.lower():
             draft = re.sub(rf"(?<![\w.]){re.escape(username)}(?!\w)", name, draft, flags=re.IGNORECASE)
         if name.lower() not in draft.lower():
-            draft = f"Kak {name}, {draft[0].lower() + draft[1:]}"
+            draft = f"Oh iya, ini Kak {name} tanya ya. {draft}"
 
         known = pack.by_id()
         used = [i for i in out.get("used_fact_ids", []) if i in known]
@@ -89,6 +92,7 @@ class ReplyEngine:
             res = self._escalate(username, "validator: " + "; ".join(check.reasons), t0, pack)
             res.rejected_draft = draft
             return res
+        self.openings.append(" ".join(draft.split()[:8]))
         return ReplyResult(text=draft, fact_ids=used, latency_ms=int((time.monotonic() - t0) * 1000),
                            item_ids=pack.item_ids)
 

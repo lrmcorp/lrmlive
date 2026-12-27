@@ -21,7 +21,7 @@ MAX_SAMPLES = 1000
 PARTICLES = ("ya", "sih", "kok", "deh", "dong", "nih", "loh", "lho", "kan", "tuh", "yuk", "nah")
 BASELINE = """
 CARA MANUSIA MENJAWAB (patokan umum):
-- Jawab inti pertanyaannya dulu, baru penjelasan singkat. Jangan mengulang pertanyaan penonton.
+- Jawab inti pertanyaannya dulu, baru penjelasan singkat. Pertanyaannya cukup disebut topiknya, jangan dibaca ulang utuh.
 - Panjang jawaban berubah-ubah: pertanyaan ringan cukup satu kalimat pendek, yang teknis boleh dua kalimat.
 - Jangan membuka atau menutup setiap jawaban dengan kata yang sama. Tidak semua jawaban perlu ajakan beli.
 - Kalimat lisan, bukan tulisan: hindari kata seperti "merupakan", "tersebut", "selain itu", dan daftar bernomor.

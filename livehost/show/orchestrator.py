@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 
 from ..brain import manners
+from ..brain.topics import BRIDGES, filler
 from ..brain.replies import REACTIONS, ReplyEngine, ReplyResult, escalation_line
 from ..brain.script import RepetitionGuard, ScriptEngine, ScriptLine
 from ..brain.triage import mood, triage
@@ -35,7 +36,8 @@ from ..media.characters import CHARACTERS, DEFAULT_STUDIO, MAX_CAST, STUDIOS, pe
 log = logging.getLogger(__name__)
 
 PRIO_MANUAL, PRIO_REPLY, PRIO_GREET, PRIO_PROMO, PRIO_SCRIPT = 0, 1, 2, 3, 4
-INTERRUPTIBLE = {"script", "cta", "voucher", "greet"}
+INTERRUPTIBLE = {"script", "topic", "cta", "voucher", "greet"}  # hanya teks ketikan admin yang boleh memotong
+REFILL_BELOW = 3  # naskah berikutnya mulai ditulis selagi masih ada sebanyak ini, supaya host tidak pernah diam
 REPLY_MAX_AGE_SEC = 45  # komentar lebih lama dari ini tidak dijawab lisan (ditandai terlewat)
 REACTION_MAX_AGE_SEC = 20  # lelucon yang sudah lewat tidak ditanggapi lagi
 DUPLICATE_WINDOW_SEC = 60  # pertanyaan identik dalam jendela ini tidak dijawab ulang
@@ -187,9 +189,11 @@ class Orchestrator:
         self.seq = itertools.count()
         self.queue: asyncio.PriorityQueue[Spoken] = asyncio.PriorityQueue()
         self.script_lines: deque[ScriptLine] = deque()
+        script.pending = lambda: [x.text for x in self.script_lines]
         self.session_id: int | None = None
         self.shopee_session_id: int | None = None
         self.focus_item_id: int | None = None
+        self._planned: int | None = None  # produk terakhir yang naskahnya ditulis
         self.running = False
         self.paused = False
         self.stop_reason: str | None = None
@@ -426,6 +430,7 @@ class Orchestrator:
         if self.stop_reason:  # compositor gagal atau admin menekan stop selagi live disiapkan
             await self._abort_start(sid)
         self.running = True
+        self.speaker.on_start = self._prefetch
         if self.stage is not None:
             remember_cast(self.sm, self.cast)  # live berikutnya memakai host lain
         await self._next_product()  # langsung sorot produk pertama
@@ -623,7 +628,8 @@ class Orchestrator:
         self.queue.put_nowait(Spoken(PRIO_REPLY, next(self.seq), "escalate" if res.escalated else "reply", res.text,
                                      res.fact_ids, res.item_ids[0] if res.item_ids else None, cid, received,
                                      asked={"username": name, "text": text}))
-        self._interrupt_if_low_priority()
+        if self._speaking:  # kalimat yang sedang diucapkan diselesaikan dulu, lalu jawabannya disambung tanpa jeda
+            self._prefetch()
 
     def _interrupt_if_low_priority(self) -> None:
         if self._current and not self._current.done() and self._current_kind in INTERRUPTIBLE:
@@ -680,7 +686,7 @@ class Orchestrator:
                     continue
                 host = self._coming_host()
                 if sp.kind == "escalate" and host and sp.asked:
-                    sp.text = host.checking.format(n=spoken_name(sp.asked["username"]))
+                    sp.text = f'{random.choice(BRIDGES)} {host.checking.format(n=spoken_name(sp.asked["username"]))}'
             return sp
         ts = self.s.time_scale
         if self._reaction and now - self._last_reaction >= self.s.reaction_min_gap_sec * ts:
@@ -709,14 +715,33 @@ class Orchestrator:
             elif now - self._last_cta >= self.s.cta_every_sec * ts:
                 self._last_cta = now
                 self._refill = asyncio.create_task(self._insert_segment("cta"))
-            elif not self.script_lines and now >= self._refill_at:
+            elif len(self.script_lines) < REFILL_BELOW and now >= self._refill_at:
                 self._refill_at = now + 5 * ts  # LLM sedang gagal: jangan dipanggil terus tanpa jeda
                 self._refill = asyncio.create_task(self._next_product())
         if self.script_lines:
             ln = self.script_lines.popleft()
             prio = PRIO_PROMO if ln.kind in ("cta", "voucher") else PRIO_SCRIPT
             return Spoken(prio, next(self.seq), ln.kind, ln.text, ln.fact_ids, ln.item_id, media=ln.media)
+        if self._refill is not None:  # naskah masih ditulis: tetap mengobrol
+            text = filler(self.guard.is_repeat, self.chat_reply)
+            if text:
+                return Spoken(PRIO_SCRIPT, next(self.seq), "topic", text)
         return None
+
+    def _prefetch(self) -> None:
+        """Siapkan suara untuk ucapan yang paling mungkin berikutnya."""
+        nxt = min((q for q in self.queue._queue if q.kind == "reply"), default=None)
+        text = nxt.text if nxt else self.script_lines[0].text if self.script_lines else None
+        if not text or not hasattr(self.speaker, "prepare"):
+            return
+        t = asyncio.create_task(self.speaker.prepare(text, self.cast[self._turn % len(self.cast)] if self.cast else None))
+        self._answers.add(t)  # ikut dibatalkan saat live berhenti
+        t.add_done_callback(self._prefetched)
+
+    def _prefetched(self, t: asyncio.Task) -> None:
+        self._answers.discard(t)
+        if not t.cancelled() and t.exception() is not None:  # dicoba lagi saat gilirannya, dan gagalnya dilaporkan di sana
+            log.warning("Suara berikutnya belum bisa disiapkan: %s", t.exception())
 
     async def _insert_segment(self, kind: str) -> None:
         self.script_lines.extendleft(reversed(await self._write(self.focus_item_id, kind)))
@@ -743,29 +768,43 @@ class Orchestrator:
             self.script_lines.extend(lines)
             return
         ids = [p.item_id for p in products]
-        if self._product_cycle is None or self.focus_item_id not in ids:
+        if self._product_cycle is None or self._planned not in ids:
             self._product_cycle = itertools.cycle(ids)
         nxt = next(self._product_cycle)
-        if nxt == ids[0] and self.focus_item_id is not None:
+        first, self._planned = self._planned is None, nxt
+        if nxt == ids[0] and not first:
             self._rotations += 1
             if self._rotations % 2 == 0:  # jeda tiap 2 putaran
                 self.script_lines.extend(await self._write(None, "break"))
-        self.focus_item_id = nxt
         product = next(p for p in products if p.item_id == nxt)
-        self.focus_name = product.name
-        try:
-            await self.live.show_item(self.shopee_session_id, nxt)
-        except Exception as e:
-            log.warning("Gagal sorot produk %s: %s", nxt, e)
         if self.kb_job is not None:
             await self.kb_job.refresh_item(nxt)
-        self.bus.publish({"type": "focus", "item_id": nxt, "name": product.name})
+        if first:
+            await self._focus(nxt)
+        # Tiap bagian langsung masuk antrean begitu jadi, supaya obrolan tidak menunggu semuanya selesai.
+        wrote = len(self.script_lines)
         if product.clip_path and self.compositor is not None:
-            # Klip demo asli diputar bersama avatar yang tetap bicara (aturan 3).
-            self.compositor.show_clip(product.clip_path, seconds=25)
             self.script_lines.extend(await self._write(nxt, "clip"))
         self.script_lines.extend(await self._write(nxt, "detail"))
         await self._write_demo(nxt)
+        self.script_lines.extend(replace(x, kind="topic") for x in await self._write(nxt, "topic"))
+        if not wrote and not self.script_lines:
+            await self._focus(nxt)  # naskahnya gagal ditulis: produknya tetap disorot
+
+    async def _focus(self, item_id: int) -> None:
+        """Sorot produk saat host mulai membicarakannya, bukan saat naskahnya mulai ditulis."""
+        product = next((p for p in self.kb.products() if p.item_id == item_id), None)
+        if product is None or item_id == self.focus_item_id:
+            return
+        self.focus_item_id, self.focus_name = item_id, product.name
+        try:
+            await self.live.show_item(self.shopee_session_id, item_id)
+        except Exception as e:
+            log.warning("Gagal sorot produk %s: %s", item_id, e)
+        self.bus.publish({"type": "focus", "item_id": item_id, "name": product.name})
+        if product.clip_path and self.compositor is not None:
+            # Klip demo asli diputar bersama avatar yang tetap bicara (aturan 3).
+            self.compositor.show_clip(product.clip_path, seconds=25)
 
     async def _write_demo(self, item_id: int) -> None:
         """Demo produk langkah demi langkah: gambar tiap langkah tampil selama kalimatnya diucapkan."""
@@ -780,13 +819,15 @@ class Orchestrator:
             self.script_lines.extend(replace(ln, media=str(path)) for ln in lines[:2])
 
     def _requeue(self, sp: Spoken) -> None:
-        if sp.kind in ("script", "cta", "voucher"):
+        if sp.kind in ("script", "topic", "cta", "voucher"):
             self.script_lines.appendleft(ScriptLine(sp.text, sp.fact_ids, sp.item_id, sp.kind, sp.media))
         else:
             self.queue.put_nowait(sp)
 
     async def _speak(self, sp: Spoken) -> None:
         sp.started = True
+        if sp.item_id and sp.kind in ("script", "topic"):
+            await self._focus(sp.item_id)
         with self.sm() as s:
             u = Utterance(session_id=self.session_id, kind=sp.kind, text=sp.text, fact_ids=sp.fact_ids,
                           item_id=sp.item_id, comment_id=sp.comment_id, spoken_at=utcnow())

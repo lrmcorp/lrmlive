@@ -244,21 +244,42 @@ class Speaker:
     def __init__(self, tts, avatar):
         self.tts, self.avatar = tts, avatar
         self._lock = asyncio.Lock()
+        self._tts_lock = asyncio.Lock()  # suara TTS dipilih per host, jadi dua pembuatan suara tidak boleh bersamaan
+        self._ready: dict[tuple[str, str | None], object] = {}  # suara kalimat berikutnya yang sudah jadi
+        self.on_start = None  # dipanggil begitu sebuah kalimat mulai terdengar
         self.last_tts_ms = 0
         self.voices: dict[str, tuple[str | None, float]] = {}  # host -> (file suara, tinggi suara)
 
     async def say(self, text: str, who: str | None = None) -> float:
         async with self._lock:
+            clip = await self._clip(text, who)
+            if hasattr(self.avatar, "who"):
+                self.avatar.who = who
+            if self.on_start:
+                self.on_start()
+            await self.avatar.speak(clip)
+            return clip.duration
+
+    async def _clip(self, text: str, who: str | None, keep: bool = False):
+        async with self._tts_lock:
             voice, pitch = self.voices.get(who, (None, 1.0))
+            key = (text, voice)
+            if key in self._ready:
+                return self._ready[key] if keep else self._ready.pop(key)
             if hasattr(self.tts, "use_voice"):
                 self.tts.use_voice(voice)
             t0 = time.monotonic()
             clip = repitch(await self.tts.synth(speakable(text)), pitch)
             self.last_tts_ms = int((time.monotonic() - t0) * 1000)
-            if hasattr(self.avatar, "who"):
-                self.avatar.who = who
-            await self.avatar.speak(clip)
-            return clip.duration
+            if keep:
+                self._ready[key] = clip
+                while len(self._ready) > 4:
+                    self._ready.pop(next(iter(self._ready)))
+            return clip
+
+    async def prepare(self, text: str, who: str | None = None) -> None:
+        """Buat suara kalimat berikutnya selagi yang sekarang terdengar, supaya tidak ada jeda di antaranya."""
+        await self._clip(text, who, keep=True)
 
     async def interrupt(self) -> None:
         await self.avatar.interrupt()

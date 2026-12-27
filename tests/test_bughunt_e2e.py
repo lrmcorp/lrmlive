@@ -137,7 +137,7 @@ def test_slow_script_does_not_delay_admin(settings, sm):
             await asyncio.sleep(30)
 
         orch.script.segment = slow
-        assert await asyncio.wait_for(orch._next_utterance(), 1) is None
+        assert (await asyncio.wait_for(orch._next_utterance(), 1)).kind == "topic"  # tetap mengobrol sambil menunggu
         orch.say_manual("Pesan admin")
         sp = await asyncio.wait_for(orch._next_utterance(), 1)
         orch._refill.cancel()

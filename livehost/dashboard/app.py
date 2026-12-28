@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -38,6 +39,7 @@ from ..show.orchestrator import CastPlan, RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
 
+log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 COOKIE = "lh_session"
 TO_SHIP = ["READY_TO_SHIP", "PROCESSED", "RETRY_SHIP"]  # belum diserahkan ke kurir
@@ -269,9 +271,7 @@ def create_app(ctx: Ctx) -> FastAPI:
     app = FastAPI(title="Dashboard Host AI", docs_url=None, redoc_url=None, openapi_url=None)
     secret = ctx.settings.session_secret or os.environ.get("SESSION_SECRET")
     if not secret:
-        import logging
-
-        logging.getLogger(__name__).warning("SESSION_SECRET kosong: login akan keluar setiap server restart")
+        log.warning("SESSION_SECRET kosong: login akan keluar setiap server restart")
         secret = secrets.token_hex(32)
     guard = LoginGuard()
     owner_lock = threading.Lock()
@@ -951,29 +951,37 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.post("/shopee/push")
     async def shopee_push(request: Request):
+        """Shopee hanya menerima alamat yang membalas 2xx dengan body kosong, juga untuk push uji dari tombol Verify.
+        Jadi balasannya selalu 200, tapi hanya push dengan tanda tangan sah yang disimpan dan diproses."""
         body = await small_body(request)
-        if ctx.shopee is None or not ctx.shopee.verify_push(ctx.settings.shopee_push_url, body,
-                                                            request.headers.get("authorization")):
-            raise HTTPException(401, "Tanda tangan push tidak cocok")
+        done = Response(status_code=200)
+        sig = request.headers.get("authorization")
+        if ctx.shopee is None:
+            log.warning("Push Shopee diabaikan: SHOPEE_PARTNER_ID atau shopee_partner_key belum diisi")
+            return done
+        if not ctx.shopee.verify_push(ctx.settings.shopee_push_url, body, sig):
+            log.warning("Push Shopee diabaikan: %s", "tanda tangan tidak cocok, cek shopee_push_partner_key" if sig
+                        else "tanpa tanda tangan")
+            return done
         try:
             msg = json.loads(body or b"{}")
         except ValueError:
-            raise HTTPException(400, "Body bukan JSON")
-        if not isinstance(msg, dict):
-            raise HTTPException(400, "Body bukan objek JSON")
-        code, shop_id = msg.get("code") or 0, msg.get("shop_id")
+            msg = None
+        code = (msg.get("code") or 0) if isinstance(msg, dict) else None
+        shop_id = msg.get("shop_id") if isinstance(msg, dict) else None
         if not isinstance(code, int) or not isinstance(shop_id, int | None):
-            raise HTTPException(400, "Isi push tidak dikenali")
+            log.warning("Push Shopee diabaikan: isinya tidak dikenali")
+            return done
         data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
         with ctx.sm() as s:
             ev = PushEvent(code=code, shop_id=shop_id, data=data, platform="shopee")
             s.add(ev)
             s.commit()
             eid = ev.id
+        log.info("Push Shopee diterima: kode %s", code)
         if ctx.orders is not None:
             spawn(ctx.orders.handle_shopee_push(eid, code, shop_id, data))
-        # Shopee hanya butuh 2xx dengan body kosong; balasan lambat atau gagal membuat push dikirim ulang.
-        return Response(status_code=204)
+        return done  # balasan lambat atau gagal membuat push dikirim ulang
 
     @app.get("/tiktok/connect")
     def tiktok_connect(me: AdminUser = Depends(owner)):

@@ -1,13 +1,14 @@
-"""Host realistis: 8 wanita buatan AI di studio, sendirian atau berdua, bicara tanpa GPU.
+"""Host realistis: 4 wanita buatan AI, duduk di meja studio, sendirian atau berdua, bicara dan bergerak tanpa GPU.
 
 Tiap folder `hosts/<id>/` berisi satu karakter lengkap:
-  host.json   nama, penampilan, sifat, gaya bicara, tinggi suara, dan letak wajah
-  cut.webp    foto 720x1280 tanpa latar, mulut tertutup
-  mouth.webp  bentuk mulut 1..4 berjajar ke samping, transparan di luar area mulut
-  blink.webp  area mata saat berkedip
+  host.json   nama, penampilan, sifat, gaya bicara, sifat gerak, letak wajah, dan sendi tubuh
+  cut.webp    foto 720x1280 tanpa latar, mulut tertutup, tangan di meja
+  mouth.webp  bentuk mulut: bukaan x lebar bibir
+  eyes.webp   arah pandang dan kelopak
 
 host.json adalah satu-satunya sumber detail karakter: dipakai dashboard, prompt AI, dan layar live, jadi penampilan dan
-gaya bicaranya sama di setiap live, di Shopee maupun TikTok. Berkasnya dibuat dengan tools/make_photo_host.py.
+gaya bicaranya sama di setiap live, di Shopee maupun TikTok. Bahannya dibuat dengan tools/make_host_rig.py; badannya
+digerakkan kerangka tulang di rig.py menurut acting.py.
 """
 
 from __future__ import annotations
@@ -19,13 +20,14 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
-W, H = 720, 1280  # kanvas foto host
-MOUTHS = 5  # 0 tertutup .. 4 terbuka lebar
+from . import rig
+from .acting import Manner
+from .rig import H, W, Pose
+
 MAX_CAST = 2
 HERE = Path(__file__).parent
-TABLE_Y = .70  # tepi belakang meja studio, bagian dari tinggi layar
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class Host:
     head: tuple[int, int, int]  # x tengah wajah, y mata, lebar wajah
     mouth: tuple[int, int, int, int]  # kotak area mulut di foto
     eyes: tuple[int, int, int, int]  # kotak area mata di foto
+    motion: Manner  # sifat gerak: besar gerak, tempo, tangan, senyum
 
 
 def _load() -> dict[str, Host]:
@@ -58,6 +61,8 @@ def _load() -> dict[str, Host]:
     for p in (HERE / "hosts").glob("*/host.json"):
         d = json.loads(p.read_text(encoding="utf-8"))
         order = d.pop("order")
+        del d["rig"]  # sendi tubuh, dibaca rig.py
+        d["motion"] = Manner(**d.get("motion", {}))
         out[order] = Host(id=p.parent.name, **{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
     return {out[k].id: out[k] for k in sorted(out)}
 
@@ -95,105 +100,60 @@ def persona(cast) -> str:
 
 # ---- gambar ----
 
-def _slot(n: int, i: int, demo: bool) -> tuple[float, float, float]:
-    """x wajah, y mata, dan lebar wajah untuk host ke-i dari n (bagian dari ukuran layar)."""
-    y = .19 if demo else .32
-    if n == 1:
-        return .5, y, .27 if demo else .32
-    return (.27, .73)[i], y + (.012 if i else 0), .23 if demo else .25
+SHADOWS, LIFT = 10, .16  # jumlah tingkat bayangan, dan tinggi tangan saat bayangannya paling pudar
+FACE = {1: .305, 2: .185}  # lebar wajah, bagian dari lebar layar
 
 
-@lru_cache(maxsize=4)
-def _photos(cid: str) -> tuple[Image.Image, Image.Image, Image.Image]:
-    return tuple(Image.open(HERE / "hosts" / cid / f"{n}.webp").convert("RGBA") for n in ("cut", "mouth", "blink"))
+def _place(cast, w: int, h: int, demo: bool) -> tuple[float, list[tuple[float, float, float]]]:
+    """(tepi belakang meja dalam piksel, [(skala, x, y) sudut foto tiap host])."""
+    rigs, at = [rig.load(c) for c in cast], (.5,) if len(cast) == 1 else (.27, .73)
+    ks = [FACE[len(cast)] * w / r.fw * (.80 if demo and len(cast) == 1 else 1) for r in rigs]
+    if len(cast) == 1 and not demo:
+        ks = [max(ks[0], 1.02 * w / W)]  # lengan sampai ke tepi layar
+    eye = .20 if demo else .235 if len(cast) == 1 else .40
+    table = max(eye * h + (r.table - r.eye[1]) * k for r, k in zip(rigs, ks))
+    table = min(max(table, .55 * h), .82 * h)
+    return table, [(k, round(x * w - r.eye[0] * k), round(table - r.table * k)) for r, k, x in zip(rigs, ks, at)]
 
 
-@lru_cache(maxsize=len(CHARACTERS))
-def _half_shut(cid: str) -> Image.Image:
-    """Kelopak setengah turun: kelopak yang tertutup digeser naik, bagian bawah mata tetap terbuka.
-
-    Mencampur foto mata terbuka dan tertutup membuat bola mata berbayang, jadi tidak dipakai.
-    """
-    a = np.asarray(_photos(cid)[2]).astype(np.float32)
-    h, w = a.shape[:2]
-    fw = CHARACTERS[cid].head[2]
-    gray = np.asarray(_photos(cid)[2].convert("L").filter(ImageFilter.GaussianBlur(1.5))).astype(np.float32)
-    out = a.copy()
-    out[..., 3] = 0
-    rows = np.arange(h, dtype=np.float32)
-    for x0, x1 in ((0, w // 2), (w // 2, w)):
-        mass = a[:, x0:x1, 3].sum(0)
-        cx = x0 + (mass * np.arange(x1 - x0)).sum() / mass.sum()
-        col = a[:, int(cx), 3]
-        cy = (col * rows).sum() / col.sum() + fw * .01
-        half = (a[int(cy), x0:x1, 3] > 128).sum() / 3.4  # setengah lebar mata; elips area kelopak 1,7 kali lebih lebar
-        xs = np.arange(x0, x1)
-        band = slice(int(cy - fw * .05), int(cy + fw * .07))
-        inner = np.abs(xs - cx) < half
-        line = band.start + gray[band, x0:x1].argmin(0)  # garis bulu mata pada mata tertutup
-        fit = np.polyval(np.polyfit(xs[inner] - cx, line[inner], 2), np.clip(xs - cx, -half, half))
-        for x, y in zip(xs, fit):
-            up = fw * .034 * max(0., 1 - ((x - cx) / (half * 1.15)) ** 2)
-            for ch in range(3):
-                out[:, x, ch] = np.interp(rows + up, rows, a[:, x, ch])
-            out[:, x, 3] = a[:, x, 3] * np.clip((y - up + fw * .012 - rows) / 2.5, 0, 1)
-    return Image.fromarray(out.round().astype(np.uint8), "RGBA")
-
-
-@lru_cache(maxsize=80)
-def _sprite(cid: str, w: int, h: int, face_w: float, mouth: int, blink: int, studio: str):
-    """(gambar dengan warna x alpha, titik wajah) pada ukuran keluaran, siap ditempel cepat."""
-    c, (cut, mouths, shut) = CHARACTERS[cid], _photos(cid)
-    img = cut.copy()
-    if mouth:
-        x0, y0, x1, y1 = c.mouth
-        img.alpha_composite(mouths.crop(((mouth - 1) * (x1 - x0), 0, mouth * (x1 - x0), y1 - y0)), (x0, y0))
-    if blink:
-        img.alpha_composite(_half_shut(cid) if blink == 1 else shut, c.eyes[:2])
-    k = face_w * w / c.head[2]
-    img = img.resize((round(W * k), round(H * k)), Image.LANCZOS)
-    a = np.asarray(img).astype(np.uint16)
-    alpha = a[..., 3:4]
-    light = np.array(STUDIOS[studio].get("light", [1, 1, 1]), np.float32)  # warna lampu studio ikut jatuh ke host
-    a[..., :3] = np.minimum(a[..., :3] * light, 255).astype(np.uint16)
-    a[..., :3] = a[..., :3] * alpha // 255
-    return a.astype(np.uint8), (c.head[0] * k, c.head[1] * k)
-
-
-@lru_cache(maxsize=4)
-def _studio(sid: str, w: int, h: int) -> tuple[np.ndarray, int]:
-    """Latar studio dengan tepi meja tepat di TABLE_Y. Bagian meja ditempel lagi di depan host."""
+def _studio(sid: str, w: int, h: int, ty: int) -> np.ndarray:
+    """Latar studio dengan tepi belakang meja di baris `ty`."""
     img = Image.open(HERE / "studios" / f"{sid}.jpg").convert("RGB")
-    cut, ty = round(STUDIOS[sid]["table"] * img.height), round(TABLE_Y * h)
+    cut = round(STUDIOS[sid]["table"] * img.height)
     out = Image.new("RGB", (w, h))
     out.paste(img.crop((0, 0, img.width, cut)).resize((w, ty), Image.LANCZOS), (0, 0))
     out.paste(img.crop((0, cut, img.width, img.height)).resize((w, h - ty), Image.LANCZOS), (0, ty))
-    a = np.array(out, np.float32)
-    # Bayangan lembut host di sepanjang tepi belakang meja
-    d, x = np.arange(h - ty, dtype=np.float32) / (h * .045), np.linspace(-1, 1, w, dtype=np.float32)
-    a[ty:] *= (1 - .30 * np.exp(-d)[:, None] * np.clip(1.25 - np.abs(x) ** 3, 0, 1)[None])[..., None]
-    return a.astype(np.uint8), ty
+    return np.array(out)
 
 
-def _paste(out: np.ndarray, img: np.ndarray, x: float, y: float, bottom: int, lean: float, tall: float,
-           cx: float = 0, zoom: float = 1) -> None:
-    """Tempel host. Badan bertumpu di tepi meja: `lean` memiringkan ke samping, `tall` naik turun (napas, anggukan),
-    `zoom` mendekat ke kamera dengan pusat di x = `cx`."""
-    w = out.shape[1]
-    top = max(0, int(bottom - (bottom - y) * tall * zoom) - 12)
-    pad = int(abs(lean) * (bottom - y) * zoom) + 2
-    x0 = max(0, int(cx + (x - cx) * zoom) - pad)
-    x1 = min(w, int(cx + (x + img.shape[1] - cx) * zoom) + pad + 1)
-    if x0 >= x1 or top >= bottom:
-        return
-    base = bottom - top
-    # titik keluaran (u, v) -> titik foto; baris `base` tidak bergerak
-    v = 1 / (tall * zoom)
-    m = np.array([[1 / zoom, lean, (x0 - cx) / zoom + cx - x - lean * base], [0, v, bottom - y - base * v]], np.float64)
-    a = cv2.warpAffine(img, m, (x1 - x0, base), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)  # di luar foto: transparan
-    dst = np.ascontiguousarray(out[top:bottom, x0:x1])
-    inv = cv2.cvtColor(255 - a[..., 3], cv2.COLOR_GRAY2BGR)
-    out[top:bottom, x0:x1] = cv2.add(a[..., :3], cv2.multiply(dst, inv, scale=1 / 255))
+def _light(studio: str) -> np.ndarray:
+    return np.array(STUDIOS[studio].get("light", [1, 1, 1]), np.float32)  # warna lampu studio ikut jatuh ke host
+
+
+@lru_cache(maxsize=4)
+def _set(cast: tuple[str, ...], w: int, h: int, studio: str, demo: bool):
+    """Yang tidak bergerak: studio, meja, bayangan tangan di meja, dan tempat duduk tiap host."""
+    table, seats = _place(cast, w, h, demo)
+    ty = round(table)
+    back = _studio(studio, w, h, ty).astype(np.float32)
+    touch, spread = np.ones((h, w), np.float32), np.ones((h, w), np.float32)
+    for cid, (k, ox, oy) in zip(cast, seats):
+        body = np.zeros((h, w), np.float32)
+        img, x0, y0, x1, y1 = rig.load(cid).draw(Pose(), w, h, k, ox, oy, _light(studio))
+        body[y0:y1, x0:x1] = img[..., 3] / 255
+        f = rig.load(cid).fw * k
+        body[:ty] = 0
+        for part, drop, blur, dark in ((touch, .03, .035, .42), (spread, .10, .14, .30)):  # menempel di meja, dan menyebar lembut
+            sh = cv2.GaussianBlur(np.roll(body, round(f * drop), 0), (0, 0), max(.6, f * blur))
+            sh[:ty] = 0
+            part *= 1 - dark * sh
+    backs = []
+    for i in range(SHADOWS):  # makin tinggi tangan, makin pudar bayangan yang menempel
+        up = i / (SHADOWS - 1)
+        b = (back * ((touch + (1 - touch) * up) * (spread + (1 - spread) * up * .45))[..., None]).round().astype(np.uint8)
+        b.setflags(write=False)
+        backs.append(b)
+    return backs, seats
 
 
 def panel_size(w: int, h: int) -> tuple[int, int]:
@@ -207,37 +167,30 @@ def _panel_mask(pw: int, ph: int) -> np.ndarray:
     return (np.asarray(m) > 127)[..., None]
 
 
-def scene(cast, w: int, h: int, moves=(), studio: str = "", panel: np.ndarray | None = None) -> np.ndarray:
-    """Satu frame RGB studio. `moves`: (mulut, kedip 0 terbuka 1 setengah 2 tertutup, dx, dy, condong, tinggi, maju) per host;
-    tiga yang terakhir boleh tidak diisi. `panel`: gambar demo produk di depan host."""
+def scene(cast, w: int, h: int, poses=(), studio: str = "", panel: np.ndarray | None = None) -> np.ndarray:
+    """Satu frame RGB studio. `poses`: keadaan sendi tiap host. `panel`: gambar demo produk di depan host."""
     studio = studio if studio in STUDIOS else DEFAULT_STUDIO
-    back, ty = _studio(studio, w, h)
-    out = back.copy()
-    for i, cid in enumerate(cast):
-        mv = moves[i] if i < len(moves) else (0, 0, 0, 0)
-        mouth, blink, dx, dy, lean, tall, zoom = (*mv, *(0, 1, 1)[len(mv) - 4:])
-        fx, fy, fw = _slot(len(cast), i, panel is not None)
-        img, (hx, hy) = _sprite(cid, w, h, fw, max(0, min(MOUTHS - 1, mouth)), blink, studio)
-        _paste(out, img, fx * w - hx + dx, fy * h - hy + dy, ty, lean, tall, fx * w, zoom)
+    backs, seats = _set(tuple(cast), w, h, studio, panel is not None)
+    up = max((max(p.hands) for p in poses[:len(cast)]), default=0) / LIFT
+    out = backs[round(min(up, 1) * (SHADOWS - 1))].copy()
+    for i, (cid, (k, ox, oy)) in enumerate(zip(cast, seats)):
+        img, x0, y0, x1, y1 = rig.load(cid).draw(poses[i] if i < len(poses) else Pose(), w, h, k, ox, oy, _light(studio))
+        dst = np.ascontiguousarray(out[y0:y1, x0:x1])
+        inv = cv2.cvtColor(255 - img[..., 3], cv2.COLOR_GRAY2BGR)
+        out[y0:y1, x0:x1] = cv2.add(cv2.cvtColor(img, cv2.COLOR_BGRA2BGR), cv2.multiply(dst, inv, scale=1 / 255))
     if panel is not None:
         pw, ph = panel_size(w, h)
         x, y = (w - pw) // 2, round(h * .385)
-        dst = out[y:y + ph, x:x + pw]
-        np.copyto(dst, panel, where=_panel_mask(pw, ph))
+        np.copyto(out[y:y + ph, x:x + pw], panel, where=_panel_mask(pw, ph))
     return out
 
 
 def warm(cast, w: int, h: int, studio: str = "") -> None:
-    """Gambar semua keadaan mulut lebih dulu supaya siaran tidak tersendat."""
-    studio = studio if studio in STUDIOS else DEFAULT_STUDIO
-    _studio(studio, w, h)
+    """Siapkan foto dan latar lebih dulu supaya siaran tidak tersendat."""
     for demo in (False, True):
-        for i, cid in enumerate(cast):
-            for m in range(MOUTHS):
-                for b in (0, 1, 2):
-                    _sprite(cid, w, h, _slot(len(cast), i, demo)[2], m, b, studio)
+        _set(tuple(cast), w, h, studio if studio in STUDIOS else DEFAULT_STUDIO, demo)
 
 
 def portrait(cid: str) -> np.ndarray:
     """Foto kartu pemilih: kepala dan bahu, 270x300."""
-    return scene([cid], 432, 768)[60:420, 54:378]
+    return scene([cid], 432, 768)[40:400, 54:378]

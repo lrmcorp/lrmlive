@@ -35,7 +35,7 @@ from ..market.vault import EXPIRING
 from ..media import characters as ch
 from ..media.compositor import IMAGE_EXT, compose_frame, jpeg, load_still
 from ..media.speech import AvatarError
-from ..media.stage import pose, talk_pattern
+from ..media.stage import Stage
 from ..show.orchestrator import CastPlan, RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
@@ -560,13 +560,16 @@ def create_app(ctx: Ctx) -> FastAPI:
             return image(await host_photo(o.host["id"]), "foto")
         return image(*await run_in_threadpool(frame_now, cast, studio))
 
+    trials: dict[tuple, Stage] = {}  # contoh host yang sedang dilihat di dashboard
+
     def sample(cast: list[str], studio: str, panel=None) -> bytes:
-        t = time.monotonic()
-        turn, moves = int(t / 3) % len(cast), []
-        for i in range(len(cast)):
-            talks = i == turn and t % 3 < 2.4
-            moves.append((talk_pattern(t % 3) if talks else 0, *pose(t + i * 5.3, .5 if talks else 0)))
-        return jpeg(compose_frame(ch.scene(cast, 360, 640, moves, studio, panel)), 360)
+        key = (tuple(cast), studio, panel is not None)
+        st = trials.pop(key, None) or Stage(cast, studio)
+        trials[key] = st  # yang terbaru di belakang
+        while len(trials) > 6:
+            trials.pop(next(iter(trials)), None)
+        st.rehearse()
+        return jpeg(compose_frame(st.image(360, 640, panel)), 360)
 
     def frame_now(cast: str | None, studio: str) -> tuple[bytes, str]:
         o = current()

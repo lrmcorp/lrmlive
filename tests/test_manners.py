@@ -75,7 +75,7 @@ def test_live_uses_the_hosts_own_lines_and_learned_habits(settings, sm):
     async def go():
         live = TikTokLive(0)
         orch, _ = build(settings, sm, live, FakeLLM(seed=1), NullTTS(), Stage(time_scale=settings.time_scale))
-        orch.set_cast(CastPlan(auto=False, size=1, ids=["laras"]))
+        orch.set_cast(CastPlan(auto=False, size=1, ids=["wulan"]))
         await orch.start("Latihan", cover_image_url="-")
         for name, text in (("tono", "wkwkwk"), ("joko", "bisa buat nyembuhin asam urat?")):
             live.inject(name, text)
@@ -88,6 +88,6 @@ def test_live_uses_the_hosts_own_lines_and_learned_habits(settings, sm):
     assert all("25 ucapan" in p and p.index("ATURAN WAJIB") < p.index("CARA MANUSIA") for p in prompts)
     with sm() as s:
         said = list(s.scalars(select(Utterance)))
-    laras = CHARACTERS["laras"]
-    assert any(u.kind == "react" and u.text in [x.format(n="tono") for x in laras.reactions["laugh"]] for u in said)
-    assert any(u.kind == "escalate" and u.text.endswith(" " + laras.checking.format(n="joko")) for u in said)
+    host = CHARACTERS["wulan"]
+    assert any(u.kind == "react" and u.text in [x.format(n="tono") for x in host.reactions["laugh"]] for u in said)
+    assert any(u.kind == "escalate" and u.text.endswith(" " + host.checking.format(n="joko")) for u in said)

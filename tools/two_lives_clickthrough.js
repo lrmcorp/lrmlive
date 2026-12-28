@@ -58,8 +58,9 @@ const state = (p) => p.evaluate(() => document.getElementById('state').dataset.s
   await page.click('#dlgOk'); await page.waitForFunction(() => document.getElementById('state').dataset.state === 'stopped');
   await page.click('[data-live=shopee]'); await page.waitForTimeout(1500);
   check(await state(page) === 'live', 'Shopee is still live after TikTok was stopped');
-  const n = await page.locator('#utterances li').count(); await page.waitForTimeout(9000);
-  check(await page.locator('#utterances li').count() > n, 'Shopee host keeps talking');
+  const n = await page.locator('#utterances li').count(); // satu jawaban panjang bisa 15 detik
+  const more = await page.waitForFunction((n) => document.querySelectorAll('#utterances li').length > n, n, { timeout: 30000 }).then(() => true, () => false);
+  check(more, 'Shopee host keeps talking');
   check(errors.length === 0, 'no page errors ' + errors.join(' | '));
   await browser.close(); console.log('KELUAR ' + bad); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.log('SCRIPT ERROR ' + e.message.slice(0, 400)); process.exit(1); });

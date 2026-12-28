@@ -15,7 +15,8 @@ import secrets
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -127,6 +128,12 @@ class Ctx:
     shopee: object | None = None  # ShopeeApp, None kalau partner_id/partner_key belum diisi
     orders: object | None = None  # MarketSync: sinkron pesanan semua toko
     tiktok: object | None = None  # TikTokApp, None kalau app_key/service_id/app_secret belum diisi
+    lives: list = field(default_factory=list)  # semua live di proses ini; `orchestrator` yang pertama
+
+
+PLATFORM = {"shopee": "Shopee", "tiktok": "TikTok"}
+# Live yang dituju permintaan ini (?live=tiktok). Kosong: live yang pertama.
+LIVE: ContextVar[str] = ContextVar("live", default="")
 
 
 class PackIn(BaseModel):
@@ -284,6 +291,9 @@ def create_app(ctx: Ctx) -> FastAPI:
             s.add(AuditLog(username=user if isinstance(user, str) else user.username, action=action, detail=detail[:500]))
             s.commit()
 
+    def audit_live(user: AdminUser, action: str, detail: str = "") -> None:
+        audit(user, action + (f" ({PLATFORM[current().platform]})" if len(ctx.lives) > 1 else ""), detail)
+
     def set_session(response: Response, u: AdminUser) -> None:
         response.set_cookie(COOKIE, make_user_token(secret, u.id, u.pw_version), httponly=True, samesite="strict",
                             secure=os.environ.get("COOKIE_SECURE", "1") == "1")
@@ -310,10 +320,22 @@ def create_app(ctx: Ctx) -> FastAPI:
             raise HTTPException(403, "Hanya pemilik yang bisa melakukan ini")
         return u
 
+    def current():
+        """Tombol di dashboard selalu menyebut live yang dituju. Nama yang tidak dikenal ditolak, tidak dialihkan
+        ke live lain: salah sasaran berarti menghentikan atau mengisi suara live yang salah."""
+        want = LIVE.get()
+        if not want:
+            return ctx.orchestrator
+        o = next((o for o in ctx.lives if o.platform == want), None)
+        if o is None:
+            raise HTTPException(404, "Live itu tidak ada di server ini. Muat ulang halaman.")
+        return o
+
     def orch():
-        if ctx.orchestrator is None:
+        o = current()
+        if o is None:
             raise HTTPException(409, "Live belum berjalan")
-        return ctx.orchestrator
+        return o
 
     def running():
         """Mode siaga punya orchestrator tapi belum ada live: jangan bilang berhasil padahal tidak ada yang diucapkan."""
@@ -328,6 +350,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.middleware("http")
     async def guard_headers(request: Request, call_next):
+        LIVE.set(request.query_params.get("live", ""))
         # Aksi yang mengubah data hanya boleh dari halaman dashboard sendiri (subdomain lain tidak bisa memalsukan).
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
             if not same_origin(request.headers):
@@ -498,22 +521,28 @@ def create_app(ctx: Ctx) -> FastAPI:
             rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500)))
             return [{"at": as_utc(a.at).isoformat(), "username": a.username, "action": a.action, "detail": a.detail} for a in rows]
 
+    def state_of(o) -> str:
+        if not o.running and o.session_id is None and not o.stop_reason:  # mode siaga: belum pernah live
+            return "idle"
+        return "stopped" if not o.running else "paused" if o.paused else "live"
+
     @app.get("/api/state", dependencies=[Depends(auth)])
     def state():
-        o = ctx.orchestrator
-        if o is None or (not o.running and o.session_id is None):  # mode siaga: belum pernah live
-            return {"state": "idle", **({"chat_reply": o.chat_reply} if o else {})}
-        return {"state": "stopped" if not o.running else ("paused" if o.paused else "live"),
+        o = current()
+        more = {"lives": [{"id": x.platform, "state": state_of(x), "escalated": x.stats["escalated"]} for x in ctx.lives]} if len(ctx.lives) > 1 else {}
+        if o is None or state_of(o) == "idle":
+            return {"state": "idle", **({"chat_reply": o.chat_reply} if o else {}), **more}
+        return {"state": state_of(o), **more,
                 "session_id": o.session_id, "is_test": o.is_test, "platform": o.platform,
                 "chat_reply": o.chat_reply, "chat_input": hasattr(o.live, "inject"), "focus_item_id": o.focus_item_id,
                 "stats": o.stats, "stop_reason": o.stop_reason}
 
     @app.get("/api/activity", dependencies=[Depends(auth)])
     async def activity():
-        return ctx.orchestrator.activity() if ctx.orchestrator else {"doing": "off"}
+        return o.activity() if (o := current()) else {"doing": "off"}
 
     def stage():
-        return ctx.orchestrator.stage if ctx.orchestrator else None
+        return o.stage if (o := current()) else None
 
     def image(data: bytes, source: str) -> Response:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Preview": source})
@@ -522,7 +551,7 @@ def create_app(ctx: Ctx) -> FastAPI:
     async def preview(cast: str | None = Query(None, max_length=80), studio: str = Query("", max_length=40)):
         """Satu frame layar live. Saat live: frame yang benar-benar dikirim ke Shopee. Selain itu: studio.
         Dengan `cast` (id dipisah koma): contoh host itu sedang bicara, sebelum dipakai."""
-        o = ctx.orchestrator
+        o = current()
         if cast is not None and gpu():
             return image(await host_photo(cast), "foto")
         if gpu() and o.host and getattr(o.compositor, "latest", None) is None:
@@ -538,7 +567,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         return jpeg(compose_frame(ch.scene(cast, 360, 640, moves, studio, panel)), 360)
 
     def frame_now(cast: str | None, studio: str) -> tuple[bytes, str]:
-        o = ctx.orchestrator
+        o = current()
         if cast is not None:
             ids = cast.split(",")
             if not 1 <= len(set(ids)) == len(ids) <= ch.MAX_CAST or any(i not in ch.CHARACTERS for i in ids):
@@ -552,7 +581,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         return jpeg(compose_frame(stage().image(360, 640)), 360), "studio"
 
     def gpu():
-        return ctx.orchestrator.gpu if ctx.orchestrator else None
+        return o.gpu if (o := current()) else None
 
     async def host_photo(cid: str) -> bytes:
         data = await gpu().photo(cid) if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,38}", cid) else None
@@ -562,7 +591,7 @@ def create_app(ctx: Ctx) -> FastAPI:
 
     @app.get("/api/characters", dependencies=[Depends(auth)])
     async def characters():
-        st, o = stage(), ctx.orchestrator
+        st, o = stage(), current()
         if gpu():
             res = {"kind": "nyata", "selected": o.host["id"] if o.host else None, "available": True, "items": []}
             try:
@@ -610,13 +639,13 @@ def create_app(ctx: Ctx) -> FastAPI:
             raise HTTPException(422, f"Pilih {body.size} host.")
         plan = CastPlan(body.auto, body.size, body.ids, body.studio)
         try:
-            ids = plan.pick(ctx.sm, o.shop_id)
+            ids = o.choose(plan)
             if o.running and o.compositor:  # digambar dulu di thread lain, supaya siaran tidak tersendat saat berganti
                 await run_in_threadpool(ch.warm, ids, o.compositor.w, o.compositor.h, plan.studio)
             o.set_cast(plan)
         except RuleViolation as e:
             raise HTTPException(409, str(e))
-        audit(me, "atur host", ("otomatis: " if plan.auto else "") + ", ".join(ch.CHARACTERS[i].name for i in o.cast))
+        audit_live(me, "atur host", ("otomatis: " if plan.auto else "") + ", ".join(ch.CHARACTERS[i].name for i in o.cast))
         return {"ok": True}
 
     # Demo produk: foto atau video asli produk per langkah, ditampilkan di layar selama host menjelaskannya.
@@ -685,7 +714,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             d = s.get(DemoStep, did)
         if d is None or not (demo_dir / d.media).exists():
             raise HTTPException(404, "Berkas demo tidak ada")
-        o, st = ctx.orchestrator, stage()
+        o, st = current(), stage()
         try:
             panel = demo_still(demo_dir / d.media)
         except Exception:
@@ -724,7 +753,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             o.say_manual(text, body.comment_id)
         except KeyError:
             raise HTTPException(404, "Komentar tidak ada di live ini")
-        audit(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
+        audit_live(me, "jawab komentar" if body.comment_id else "ambil alih suara", text)
         return {"ok": True}
 
     @app.post("/api/chat")
@@ -736,13 +765,13 @@ def create_app(ctx: Ctx) -> FastAPI:
         if not text:
             raise HTTPException(400, "Teks kosong")
         o.live.inject(body.username.strip().lstrip("@") or "kak", text)
-        audit(me, "teruskan komentar", text)
+        audit_live(me, "teruskan komentar", text)
         return {"ok": True}
 
     @app.post("/api/chat-mode")
     async def chat_mode(body: ChatModeIn, me: AdminUser = Depends(auth)):
         orch().set_chat_reply(body.reply)
-        audit(me, "mode chat", "balas chat" if body.reply else "satu arah")
+        audit_live(me, "mode chat", "balas chat" if body.reply else "satu arah")
         return {"ok": True}
 
     @app.post("/api/comments/{cid}/ignore")
@@ -751,7 +780,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             orch().ignore_comment(cid)
         except KeyError:
             raise HTTPException(404, "Komentar tidak ada di live ini")
-        audit(me, "abaikan komentar", f"komentar #{cid}")
+        audit_live(me, "abaikan komentar", f"komentar #{cid}")
         return {"ok": True}
 
     @app.post("/api/ban")
@@ -762,20 +791,20 @@ def create_app(ctx: Ctx) -> FastAPI:
         try:
             await o.ban_user(body.user_id)
         except Exception as e:  # noqa: BLE001
-            raise HTTPException(502, f"Shopee menolak blokir: {err_text(e)}")
-        audit(me, "blokir penonton", body.user_id)
+            raise HTTPException(502, f"Blokir ditolak: {err_text(e)}")
+        audit_live(me, "blokir penonton", body.user_id)
         return {"ok": True}
 
     @app.post("/api/pause")
     async def pause(me: AdminUser = Depends(auth)):
         running().pause()
-        audit(me, "jeda live")
+        audit_live(me, "jeda live")
         return {"ok": True}
 
     @app.post("/api/resume")
     async def resume(me: AdminUser = Depends(auth)):
         running().resume()
-        audit(me, "lanjutkan live")
+        audit_live(me, "lanjutkan live")
         return {"ok": True}
 
     @app.post("/api/emergency-stop")
@@ -784,7 +813,7 @@ def create_app(ctx: Ctx) -> FastAPI:
         if not o.running and o.shopee_session_id is None:
             raise HTTPException(409, "Live belum berjalan")
         await o.emergency_stop(body.reason or "tombol stop darurat")
-        audit(me, "stop darurat", body.reason or "")
+        audit_live(me, "stop darurat", body.reason or "")
         return {"ok": True}
 
     @app.get("/api/sessions", dependencies=[Depends(auth)])
@@ -1235,7 +1264,13 @@ def create_app(ctx: Ctx) -> FastAPI:
             await websocket.close(code=1008)
             return
         token = websocket.cookies.get(COOKIE)
-        q = ctx.bus.subscribe()
+        want = websocket.query_params.get("live")
+        o = next((o for o in ctx.lives if o.platform == want), None)
+        if want and o is None:
+            await websocket.close(code=1008)
+            return
+        bus = o.bus if o else ctx.bus
+        q = bus.subscribe()
         try:
             while True:
                 try:
@@ -1251,6 +1286,6 @@ def create_app(ctx: Ctx) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            ctx.bus.unsubscribe(q)
+            bus.unsubscribe(q)
 
     return app

@@ -93,7 +93,7 @@ class Settings:
     # Aturan 4: satu avatar hanya untuk satu akun toko.
     avatar_id: str = field(default_factory=lambda: _env("AVATAR_ID", "avatar-sintetis-01"))
 
-    compositor_enabled: bool = field(default_factory=lambda: _bool("COMPOSITOR_ENABLED", False))
+    compositor_enabled: bool = field(default_factory=lambda: _bool("COMPOSITOR_ENABLED", True))
     avatar_stream_url: str = field(default_factory=lambda: _env("AVATAR_STREAM_URL", "rtmp://127.0.0.1/live/avatar"))
     video_width: int = field(default_factory=lambda: _int("VIDEO_WIDTH", 720))
     video_height: int = field(default_factory=lambda: _int("VIDEO_HEIGHT", 1280))

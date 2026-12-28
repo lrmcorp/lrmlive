@@ -109,23 +109,33 @@ class CastPlan:
     studio: str = DEFAULT_STUDIO
 
     @classmethod
-    def load(cls, sm) -> "CastPlan":
+    def load(cls, sm, key: str = "cast") -> "CastPlan":
         with sm() as s:
-            row = s.get(AppSetting, "cast")
-        p = cls(**json.loads(row.value)) if row else cls()
+            row, base = s.get(AppSetting, key), s.get(AppSetting, "cast")
+        p = cls(**json.loads((row or base).value)) if row or base else cls()
+        p.auto = p.auto or row is None  # pilihan host milik live lain tidak ditiru: satu host hanya untuk satu toko
         p.ids = [i for i in p.ids if i in CHARACTERS][:MAX_CAST]
         p.studio = p.studio if p.studio in STUDIOS else DEFAULT_STUDIO
         p.auto = p.auto or not p.ids
         return p
 
-    def pick(self, sm, shop_id: int) -> list[str]:
+    def pick(self, sm, shop_id: int, avoid=(), clash=()) -> list[str]:
+        """`avoid`: host live lain, dilewati pilihan otomatis. `clash`: yang juga tidak boleh dipilih sendiri."""
         if not self.auto:
+            both = [CHARACTERS[i].name for i in self.ids if i in clash]
+            if both:
+                raise RuleViolation(f"{' dan '.join(both)} dipakai live yang lain. Pilih host yang berbeda.")
             return self.ids
         with sm() as s:
             row = s.get(AppSetting, "cast_history")
-            taken = {h.host_id for h in s.scalars(select(HostShop)) if shop_id and h.shop_id != shop_id}
+            owners = {h.host_id: h.shop_id for h in s.scalars(select(HostShop))} if shop_id else {}
+        taken = {c for c, shop in owners.items() if shop != shop_id} | set(avoid)
+        mine = [c for c, shop in owners.items() if shop == shop_id]
+        # Setengah host disisakan untuk toko lain. Tanpa ini, pergantian otomatis di Shopee lama-lama memiliki
+        # semua host, dan live TikTok yang berjalan bersamaan tidak kebagian.
+        pool = mine if len(mine) >= len(CHARACTERS) // 2 else CHARACTERS
         used = row.value.split(",") if row else []  # yang terakhir tampil ada di belakang
-        free = [c for c in CHARACTERS if c not in taken]
+        free = [c for c in CHARACTERS if c in pool and c not in taken]
         if not free:
             raise RuleViolation("Semua host sudah dipakai toko lain. Satu host hanya untuk satu toko.")
         return sorted(free, key=lambda c: used.index(c) if c in used else -1)[:self.size]
@@ -179,6 +189,19 @@ class Spoken:
     asked: dict | None = field(default=None, compare=False)  # komentar yang dijawab: username dan text
 
 
+def pair(orchs: list["Orchestrator"]) -> None:
+    """Beberapa live dalam satu proses. Masing-masing punya host, suara, antrean, dan tombol stop sendiri."""
+    for i, o in enumerate(orchs):
+        if o.stage is None:
+            continue
+        o.peers = [p for p in orchs if p is not o and p.stage is not None]
+        if i and o.plan.auto:
+            try:
+                o._apply_cast(o.choose(o.plan))
+            except RuleViolation:  # ditolak saat live dimulai; dashboard tetap jalan
+                pass
+
+
 class Orchestrator:
     def __init__(self, settings, sm, kb: KnowledgeBase, live, replies: ReplyEngine, script: ScriptEngine,
                  speaker, guard: RepetitionGuard, bus: EventBus, compositor=None, kb_job=None,
@@ -205,17 +228,18 @@ class Orchestrator:
         self.cast: list[str] = []
         # Host studio hanya ada kalau avatarnya Stage; LiveTalking memakai avatar yang dipasang di sana.
         self.stage = speaker.avatar if hasattr(speaker.avatar, "set_cast") else None
+        self.peers: list[Orchestrator] = []  # live lain yang berjalan bersamaan (lihat `pair`)
         self._style_base = (replies.system, script.system)
         self._persona = ""
         self._manners = manners.BASELINE
         with sm() as s:
-            row = s.get(AppSetting, "chat_reply")
+            row = s.get(AppSetting, self._key("chat_reply")) or s.get(AppSetting, "chat_reply")
         self.chat_reply = row is None or row.value == "1"  # False: satu arah, chat dicatat tapi tidak dijawab
         self._set_prompts()
         self.gpu = speaker.avatar if hasattr(speaker.avatar, "hosts") else None
         self.host: dict | None = None  # host realistis yang dipilih: id, name, gender, origin, look
         if self.stage is not None:
-            self.plan = CastPlan.load(sm)
+            self.plan = CastPlan.load(sm, self._key("cast"))
             try:
                 self._apply_cast(self.plan.pick(sm, self.shop_id))
             except RuleViolation:  # semua host milik toko lain: live ditolak saat dimulai, dashboard tetap jalan
@@ -255,6 +279,15 @@ class Orchestrator:
     def platform(self) -> str:
         return getattr(self.live, "platform", "shopee")
 
+    def _key(self, name: str) -> str:
+        """Pengaturan per platform, supaya host dan mode chat TikTok dan Shopee bisa berbeda."""
+        return name if self.platform == "shopee" else f"{name}:{self.platform}"
+
+    def choose(self, plan: CastPlan) -> list[str]:
+        """Host untuk rencana ini, tidak pernah sama dengan host live lain yang berjalan bersamaan."""
+        fixed = {c for p in self.peers if p.running or not p.plan.auto for c in p.cast}
+        return plan.pick(self.sm, self.shop_id, {c for p in self.peers for c in p.cast}, fixed)
+
     @property
     def shop_id(self) -> int:
         if self.platform == "tiktok":
@@ -285,7 +318,7 @@ class Orchestrator:
     def set_chat_reply(self, on: bool) -> None:
         """Balas chat atau satu arah. Berlaku langsung, juga saat live, dan diingat setelah restart."""
         with self.sm() as s:
-            s.merge(AppSetting(key="chat_reply", value="1" if on else "0", updated_at=utcnow()))
+            s.merge(AppSetting(key=self._key("chat_reply"), value="1" if on else "0", updated_at=utcnow()))
             s.commit()
         self.chat_reply = on
         self._set_prompts()
@@ -308,17 +341,20 @@ class Orchestrator:
             raise RuleViolation("Host studio tidak dipakai di server ini.")
         # Saat live dengan pilihan otomatis, host yang sedang tampil tetap; pergantian terjadi di live berikutnya.
         keep = self.running and plan.auto and len(self.cast) == plan.size
-        ids = self.cast if keep else plan.pick(self.sm, self.shop_id)
+        ids = self.cast if keep else self.choose(plan)
         if self.shop_id and (self.running or not plan.auto):
             claim_hosts(self.sm, ids, self.shop_id)
         value = json.dumps({"auto": plan.auto, "size": plan.size, "ids": plan.ids, "studio": plan.studio})
         with self.sm() as s:
-            s.merge(AppSetting(key="cast", value=value, updated_at=utcnow()))
+            s.merge(AppSetting(key=self._key("cast"), value=value, updated_at=utcnow()))
             s.commit()
         self.plan = plan
         self._apply_cast(ids)
         if self.running:
             remember_cast(self.sm, ids)
+        for p in self.peers:  # live lain yang menunggu giliran dan memilih otomatis mengalah
+            if not p.running and p.plan.auto and set(p.cast) & set(ids):
+                p._apply_cast(p.choose(p.plan))
         self.bus.publish({"type": "character"})
 
     def _coming_host(self):
@@ -391,7 +427,7 @@ class Orchestrator:
         self._manners = await asyncio.to_thread(manners.learn, self.sm, self.s.data_dir)
         self._set_prompts()
         if self.stage is not None:
-            self._apply_cast(self.plan.pick(self.sm, shop_id))
+            self._apply_cast(self.choose(self.plan))
             if shop_id:  # latihan tanpa toko tidak mengunci host
                 claim_hosts(self.sm, self.cast, shop_id)
         elif self.gpu is not None:

@@ -129,11 +129,12 @@ def test_each_live_gets_different_hosts(settings, sm):
 
     for _ in range(9):
         seen += asyncio.run(one())
-    assert set(seen[:8]) == set(ch.CHARACTERS) and seen[8] == seen[0]
+    # Empat host bergantian per toko; empat lainnya disisakan untuk live di platform satunya.
+    assert len(set(seen)) == 4 and all(seen[i] == seen[i + 4] != seen[i + 1] for i in range(5))
     orch, _ = make(settings, sm)
     orch.set_cast(CastPlan(auto=True, size=2))
     pair = asyncio.run(one())
-    assert len(pair) == 2 and not set(pair) & {seen[8]}
+    assert len(pair) == 2 and not set(pair) & {seen[-1]}
     assert not set(pair) & set(asyncio.run(one()))
 
 

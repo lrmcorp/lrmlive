@@ -298,6 +298,11 @@
   .seg { display: inline-flex; background: var(--slate-100); border-radius: var(--r-xl); padding: .25rem; gap: .25rem; flex-wrap: wrap; }
   .segbtn { min-height: 36px; padding: 0 .875rem; border: 0; border-radius: var(--r-lg); background: transparent;
             font: 600 .8125rem var(--font); color: var(--slate-600); }
+  .lives { flex-wrap: nowrap; }
+  .lives .segbtn { min-height: 44px; display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+  .lives i { width: .5rem; height: .5rem; border-radius: 50%; background: var(--slate-300, #cbd5e1); }
+  .lives i[data-on="live"] { background: #16a34a; } .lives i[data-on="paused"] { background: #d97706; }
+  .lives i[data-on="stopped"] { background: #dc2626; }
   .segbtn[aria-pressed="true"] { background: #fff; color: var(--slate-900); box-shadow: var(--sh-xs); }
   .board { display: grid; gap: 1rem; grid-template-columns: minmax(min(13rem, 100%), 15rem) repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items: start; }
   .pcol { background: #fff; border: 1px solid rgb(226 232 240 / .8); border-radius: var(--r-xl); padding: .75rem; display: grid; gap: .625rem; min-width: 0; }
@@ -608,6 +613,7 @@
         </div>
         <div class="hdr-r">
           <span class="clock" id="clock"></span>
+          <div class="seg lives" id="lives" role="group" aria-label="Live yang dikendalikan" hidden></div>
           <span class="status" id="state" data-state="idle">Live belum berjalan</span>
           <button type="button" class="btn logout" id="hdrLogout" data-action="logout" hidden><svg class="hi" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><use href="#i-logout"/></svg>Keluar</button>
         </div>
@@ -1037,7 +1043,7 @@ const KIND = {script: ["naskah", ""], topic: ["obrolan", ""], reply: ["jawaban",
 const QUEUE_NOTE = {escalated: "AI tidak menemukan jawabannya di basis pengetahuan.",
   skipped: "Menunggu lebih dari 45 detik tanpa dijawab lisan."};
 
-const ui = {state: "idle", sessionId: null, ws: null, poll: null};
+const ui = {state: "idle", sessionId: null, ws: null, poll: null, live: "", lives: [], seen: {}, checked: {}};
 const TZ = "Asia/Jakarta";
 const clock = (iso) => iso ? new Date(iso).toLocaleTimeString("id-ID", {hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: TZ}) : "";
 const nowIso = () => new Date().toISOString();
@@ -1045,8 +1051,12 @@ const initials = (name) => (String(name).replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 const chip = ([label, tone], attrs = {}) => el("span", {class: "status " + tone, ...attrs, textContent: label});
 
 class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+// Dua live bersamaan: setiap permintaan menyebut live yang sedang dibuka di layar.
+const LIVE_NAME = {shopee: "Shopee", tiktok: "TikTok"};
+const onLive = (path, id = ui.live) => id ? path + (path.includes("?") ? "&" : "?") + "live=" + id : path;
 async function api(path, opts = {}) {
   let r;
+  path = onLive(path);
   try {
     r = await fetch(path, {headers: {"Content-Type": "application/json"}, credentials: "same-origin", ...opts});
   } catch {
@@ -1131,7 +1141,7 @@ function showLogin() {
   clearTimeout(ui.reconnect);
   ui.me = null;
   // Data akun sebelumnya tidak boleh tertinggal di layar; status direset supaya login berikutnya memuat ulang daftar.
-  ui.state = "idle"; ui.sessionId = null; ui.connected = false;
+  ui.state = "idle"; ui.sessionId = null; ui.connected = false; ui.live = ""; ui.lives = []; ui.seen = {}; ui.checked = {}; $("lives").hidden = true;
   for (const id of ["queue", "comments", "utterances", "report", "orders", "rekap", "shops", "users", "audit", "notices", "thinkList", "nextList"]) $(id).replaceChildren();
   ($("user").value ? $("pw") : $("user")).focus();
 }
@@ -1146,14 +1156,61 @@ function applyControls() {
   $("reportBtn").disabled = !ui.sessionId;
 }
 
+function showLives(lives) {
+  ui.lives = lives;
+  $("lives").hidden = isPacking() || lives.length < 2;
+  if (lives.length < 2) return;
+  ui.live ||= lives[0].id;
+  if ($("lives").children.length !== lives.length) $("lives").replaceChildren(...lives.map((x) =>
+    el("button", {type: "button", class: "segbtn", "data-live": x.id}, el("i", {"aria-hidden": "true"}), el("span", {textContent: LIVE_NAME[x.id]}),
+      el("span", {class: "sr-only"}), el("span", {class: "count zero"}))));
+  for (const [n, x] of lives.entries()) {
+    const b = $("lives").children[n];
+    b.setAttribute("aria-pressed", String(x.id === ui.live));
+    b.children[0].dataset.on = x.state; b.children[2].textContent = ": " + (STATE[x.state]?.[0] || x.state);
+    // Admin sedang membuka live satunya: pertanyaan baru dan live yang berhenti di sini tetap diberitahukan.
+    const old = ui.seen[x.id];
+    if (x.id === ui.live) ui.checked[x.id] = x.escalated;
+    const fresh = x.escalated - (ui.checked[x.id] ??= 0), c = b.children[3];
+    c.textContent = fresh; c.classList.toggle("zero", fresh <= 0); c.hidden = fresh <= 0;
+    c.title = c.hidden ? "" : `${fresh} pertanyaan baru perlu dicek admin`;
+    if (old && x.id !== ui.live) {
+      if (x.escalated > old.escalated) announce(`${LIVE_NAME[x.id]}: ada pertanyaan baru yang perlu dicek admin.`);
+      if (x.state === "stopped" && old.state !== "stopped") notify(`Live ${LIVE_NAME[x.id]} berhenti. Buka ${LIVE_NAME[x.id]} di atas untuk melihat alasannya.`);
+    }
+    ui.seen[x.id] = {...x};
+  }
+}
+async function switchLive(id) {
+  if (id === ui.live) return;
+  ui.live = id;
+  if (ui.ws) { ui.ws.onclose = null; ui.ws.close(); ui.ws = null; }
+  // Angka dan daftar live sebelumnya tidak boleh terlihat seolah milik live ini.
+  ui.state = "idle"; ui.sessionId = null; ui.connected = false;
+  for (const x of ["queue", "comments", "utterances", "report", "thinkList", "nextList"]) $(x).replaceChildren();
+  delete $("rState").dataset.loaded; $("rState").textContent = ""; $("csvLink").hidden = $("testBanner").hidden = $("chatForm").hidden = true;
+  $("nowSay").hidden = $("nowThink").hidden = $("nowNext").hidden = true; $("pvImg").hidden = true; $("pvMsg").hidden = false;
+  $("focus").textContent = "belum ada"; $("manualText").value = $("chatText").value = "";
+  showLives(ui.lives);
+  setState({state: "idle", stats: {comments: 0, answered: 0, escalated: 0, skipped: 0}});
+  try { const st = await api("/api/state"); if (ui.live !== id) return; setState(st); } catch (e) { if (e.status === 401) return; notify(e.message); }
+  if (ui.state === "idle") loadLists();
+  connect(); pollNow();
+  if (currentView() === "pengaturan") loadChars();
+  announce(`Sekarang mengendalikan live ${LIVE_NAME[id]}.`);
+}
+$("lives").addEventListener("click", (e) => { const b = e.target.closest("[data-live]"); if (b) switchLive(b.dataset.live); });
+
 function setState(st) {
   const prev = ui.state;
+  if (st.lives) showLives(st.lives);
   if (st.state) {
     ui.state = st.state;
     const [label, tone] = STATE[st.state] || [st.state, ""];
     $("state").className = "status " + tone; $("state").textContent = label; $("state").dataset.state = st.state;
   }
   if (st.is_test !== undefined) $("testBanner").hidden = !st.is_test;
+  if (st.platform) ui.platform = st.platform;
   if (st.platform) $("testText").textContent = st.platform === "tiktok"
     ? "Latihan TikTok. Tidak ada yang disiarkan. Live sungguhan baru bisa dimulai setelah izin host AI dari TikTok dicatat di pengaturan server."
     : "Sesi uji. Live berjalan di akun percobaan. Toko utama baru bisa dipakai setelah izin live AI dari Shopee dicatat di pengaturan server.";
@@ -1249,7 +1306,8 @@ function prepend(list, node, max = 200) {
 async function loadList(list, path, render) {
   if (ui.state === "idle") { $(list).replaceChildren(); refreshEmpty(list); return; }
   try {
-    const rows = await api(path);
+    const mine = ui.live, rows = await api(path);
+    if (mine !== ui.live) return;  // admin sudah pindah ke live lain selagi daftar ini dimuat
     // Simpan jawaban yang sedang diketik admin supaya tidak hilang saat daftar dimuat ulang.
     const drafts = new Map([...$(list).querySelectorAll("li[id] textarea, li[id] input[name=text]")]
       .filter((t) => t.value).map((t) => [t.closest("li").id, t.value]));
@@ -1323,9 +1381,10 @@ function togglePause(btn) {
   });
 }
 async function emergencyStop(btn) {
-  if (!await confirmAction("Hentikan live sekarang?",
-      "AI berhenti bicara dan sesi di Shopee diakhiri. Live tidak bisa dilanjutkan dari dashboard; sesi baru dimulai dari server.",
-      "Hentikan live")) return;
+  if (!await confirmAction(ui.live ? `Hentikan live ${LIVE_NAME[ui.live]} sekarang?` : "Hentikan live sekarang?",
+      (ui.platform === "tiktok" ? "AI berhenti bicara dan video ke TikTok dihentikan. Akhiri juga live-nya di TikTok." : "AI berhenti bicara dan sesi di Shopee diakhiri.")
+      + (ui.live ? " Live di platform satunya tetap berjalan." : "") + " Live ini tidak bisa dilanjutkan dari dashboard; sesi baru dimulai dari server.",
+      "Hentikan live" + (ui.live ? " " + LIVE_NAME[ui.live] : ""))) return;
   await busy(btn, "Menghentikan...", async () => {
     await api("/api/emergency-stop", {method: "POST", body: JSON.stringify({reason: "tombol stop darurat (admin)"})});
     setState({state: "stopped", stop_reason: "dihentikan admin lewat tombol stop darurat"});
@@ -1745,7 +1804,7 @@ async function previewLoop(img, msg, url, visible, onSource) {
     if (document.hidden || !ui.me || !visible()) { await wait(400); continue; }
     let pause = 120;
     try {
-      const r = await fetch(url(), {credentials: "same-origin"});
+      const r = await fetch(onLive(url()), {credentials: "same-origin"});
       if (r.status === 401) { if (ui.me) showLogin(); continue; }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Gambar belum tersedia.");
       const src = URL.createObjectURL(await r.blob()), old = img.dataset.blob;
@@ -1799,7 +1858,7 @@ function renderNow(a) {
 async function pollNow() {
   clearTimeout(ui.nowTimer);
   if (!ui.me || currentView() !== "live") return;
-  if (!document.hidden) { try { renderNow(await api("/api/activity")); } catch {} }
+  if (!document.hidden) { try { const mine = ui.live, a = await api("/api/activity"); if (mine === ui.live) renderNow(a); } catch {} }
   clearTimeout(ui.nowTimer);
   if (ui.me) ui.nowTimer = setTimeout(pollNow, ui.state === "idle" ? 4000 : 1000);
 }
@@ -1829,7 +1888,8 @@ function showChar() {
 }
 async function loadChars() {
   let r;
-  try { r = await api("/api/characters"); }
+  const mine = ui.live;
+  try { r = await api("/api/characters"); if (mine !== ui.live) return; }
   catch (e) { if (e.status !== 401) $("chNote").textContent = "Gagal memuat host: " + e.message; return; }
   ui.chars = r;
   const gpu = r.kind === "nyata", used = gpu ? [r.selected].filter(Boolean) : r.selected, live = ui.state === "live" || ui.state === "paused";
@@ -1841,7 +1901,7 @@ async function loadChars() {
     $("castStudio").replaceChildren(...r.studios.map((s) => el("option", {value: s.id, textContent: s.name})));
     $("castStudio").value = r.plan.studio;
   }
-  $("chNow").textContent = used.length ? (live ? "Sedang live: " : "Live berikutnya: ") + names(used) : "";
+  $("chNow").textContent = used.length ? (ui.live ? LIVE_NAME[ui.live] + " · " : "") + (live ? "Sedang live: " : "Live berikutnya: ") + names(used) : "";
   if (!r.items.length) { $("chImg").hidden = true; $("chMsg").hidden = false; $("chMsg").textContent = "Belum ada host."; $("chSave").disabled = true; }
   $("chars").replaceChildren($("chars").querySelector("legend"), ...r.items.map((c) => el("label", {class: "char"},
     el("input", {type: "checkbox", value: c.id}),
@@ -1896,7 +1956,7 @@ async function loadDemos() {
   $("demoList").replaceChildren(...[...new Set(r.steps.map((s) => s.item_id))].flatMap((id) => [
     el("h3", {textContent: title(id)}),
     el("ol", {class: "steps"}, ...r.steps.filter((s) => s.item_id === id).map((s, n) => el("li", {},
-      el("img", {src: `/api/demos/${s.id}.jpg`, alt: `Tampilan langkah ${n + 1} di layar live`, width: 360, height: 640, loading: "lazy"}),
+      el("img", {src: onLive(`/api/demos/${s.id}.jpg`), alt: `Tampilan langkah ${n + 1} di layar live`, width: 360, height: 640, loading: "lazy"}),
       el("span", {textContent: `${n + 1}. ${s.text}${s.video ? " (video)" : ""}`}),
       owner ? el("button", {type: "button", class: "btn ghost", textContent: "Hapus", "aria-label": `Hapus langkah ${n + 1}`, onclick: async (e) => {
         if (!await confirmAction("Hapus langkah ini?", s.text, "Hapus")) return;
@@ -1919,7 +1979,7 @@ $("demoForm").addEventListener("submit", async (e) => {
 });
 
 function connect() {
-  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + onLive("/ws"));
   ui.ws = ws;
   ws.onopen = () => {
     $("conn").textContent = "Tersambung ke server";
@@ -1927,6 +1987,7 @@ function connect() {
     ui.connected = true;
   };
   ws.onmessage = (m) => {
+    if (ui.ws !== ws) return;
     const ev = JSON.parse(m.data);
     switch (ev.type) {
       case "comment": if (!$("c" + ev.id)) prepend("comments", commentItem({...ev, received_at: nowIso()})); break;
@@ -1982,7 +2043,8 @@ async function start(me) {
   pollNow(); if (currentView() === "pengaturan") { loadChars(); loadDemos(); }
   connect();
   clearInterval(ui.poll);
-  ui.poll = setInterval(async () => { try { setState(await api("/api/state")); } catch {} }, 5000);
+  ui.poll = setInterval(async () => { try { const mine = ui.live, st = await api("/api/state"); if (mine === ui.live) setState(st); }
+    catch (e) { if (e.status === 404 && ui.live) location.reload(); } }, 5000);  // server dimulai ulang dengan satu live
 }
 
 $("pwToggle").onclick = () => {

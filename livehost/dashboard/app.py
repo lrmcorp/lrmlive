@@ -39,6 +39,7 @@ from ..media.stage import pose, talk_pattern
 from ..show.orchestrator import CastPlan, RuleViolation
 from ..reports import compare, hours_csv, session_report
 from ..textutil import err_text
+from .shop_api import add_shop_routes
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -95,7 +96,8 @@ def read_user_token(secret: str, token: str | None) -> tuple[int, int] | None:
 ROLES = {"pemilik": "Pemilik", "admin": "Admin piket", "packing": "Super Admin 1"}  # kunci "packing" tersimpan di database, jangan diubah
 # Super Admin 1 hanya melihat pesanan. Yang tidak ada di daftar ini ditolak, termasuk alamat baru yang ditambahkan nanti.
 PACKING_OK = {("GET", "/api/orders"), ("GET", "/api/orders.csv"), ("GET", "/api/orders/rekap"), ("GET", "/api/shops"),
-              ("POST", "/api/orders/sync")}
+              ("POST", "/api/orders/sync"), ("GET", "/api/resi"), ("POST", "/api/resi/arrange"),
+              ("POST", "/api/resi/labels"), ("GET", "/api/resi/pdf"), ("POST", "/api/resi/unprint")}
 USERNAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 # Hash pembanding supaya login dengan username yang tidak ada memakan waktu sama dengan password salah.
 _DUMMY_HASH = hash_password(secrets.token_hex(8))
@@ -365,7 +367,7 @@ def create_app(ctx: Ctx) -> FastAPI:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")  # data pembeli tidak tinggal di cache browser
-        elif request.url.path == "/":
+        elif request.url.path == "/" or request.url.path.endswith((".js", ".css")):
             response.headers.setdefault("Cache-Control", "no-cache")  # versi baru langsung terlihat setelah deploy
         return response
 
@@ -1248,6 +1250,8 @@ def create_app(ctx: Ctx) -> FastAPI:
         errs = [f"{r.name or r.shop_id}: {r.last_error}" for r in ctx.orders.vault.shops()
                 if r.last_error and not r.last_error.startswith(EXPIRING)]
         return {"ok": not errs, "changed": n, "errors": errs}
+
+    add_shop_routes(app, ctx, auth, owner, audit, spawn)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):

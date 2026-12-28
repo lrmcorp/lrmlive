@@ -124,6 +124,12 @@ async def cmd_demo(args) -> None:
         print(f"\n  Login dashboard demo: nama pengguna admin, password {pw}\n")
     sm = make_sessionmaker(s.database_url)
     seed_demo_kb(sm)
+    shopee = market = tiktok = None
+    if args.toko:
+        from .market.demo import demo_market, seed_demo
+
+        shopee, tiktok, market = demo_market(sm)
+        await seed_demo(sm, market)
     lives = [build(s, sm, live, make_llm(s, args.llm), NullTTS(), Stage(time_scale=s.time_scale))[0]
              for live in (MockLive(comment_rate_per_min=args.rate, time_scale=s.time_scale),
                           *([tiktok_live(s, None)] if args.both else []))]
@@ -135,7 +141,7 @@ async def cmd_demo(args) -> None:
     print(f"  Dashboard: http://{s.dashboard_host}:{s.dashboard_port}  (Ctrl+C untuk berhenti)\n")
     tasks = [asyncio.create_task(o.wait()) for o in lives]
     if not args.no_dashboard:
-        tasks.append(asyncio.create_task(serve_dashboard(s, sm, lives)))
+        tasks.append(asyncio.create_task(serve_dashboard(s, sm, lives, shopee, market, tiktok)))
     try:
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=args.minutes * 60 if args.minutes else None)
     except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -288,7 +294,7 @@ async def cmd_serve(args) -> None:
     else:
         log.warning("Shopee belum dikonfigurasi (partner_id, partner_key, TOKEN_ENC_KEY). Lihat deploy/DEPLOY.md.")
     if market:
-        tasks.append(asyncio.create_task(market.run_forever()))
+        tasks += [asyncio.create_task(market.run_forever()), asyncio.create_task(market.extras.run_forever())]
     if tiktok is None:
         log.info("TikTok Shop belum dikonfigurasi (TIKTOK_APP_KEY, TIKTOK_SERVICE_ID, app_secret).")
     log.info("Mode siaga: dashboard aktif, live belum dimulai.")
@@ -402,6 +408,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--rate", type=float, default=12, help="komentar per menit")
     d.add_argument("--llm", choices=["fake", "claude"], default="fake")
     d.add_argument("--both", action="store_true", help="tambah live TikTok (latihan) yang berjalan bersamaan")
+    d.add_argument("--toko", action="store_true", help="isi toko contoh (Shopee dan TikTok tiruan) untuk halaman pesanan, performa, dan laba")
     d.add_argument("--no-dashboard", action="store_true")
     d.add_argument("-v", "--verbose", action="store_true")
     r = sub.add_parser("run", help="live sungguhan")

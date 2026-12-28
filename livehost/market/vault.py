@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
 
-from ..db import MarketShop, utcnow
+from ..db import MarketShop, as_utc, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -118,13 +119,21 @@ class ShopVault:
                 row.token_enc, row.access_expire_at = None, None  # token dibuang, bukan sekadar disembunyikan
             s.commit()
 
-    def record_sync(self, platform: str, shop_id: str | int, count: int, error: str | None) -> None:
+    def record_sync(self, platform: str, shop_id: str | int, count: int, error: str | None,
+                    window: int | None = None) -> None:
+        """window: detik ke belakang yang pasti lengkap setelah sinkron ini berhasil."""
         with self.sm() as s:
             row = s.scalars(select(MarketShop).where(MarketShop.platform == platform,
                                                      MarketShop.shop_id == str(shop_id))).first()
             if row is None or row.status == DISCONNECTED:
                 return
-            row.last_sync_at = utcnow()
+            now = utcnow()
+            if window:
+                floor = now - timedelta(seconds=window)
+                gap = row.last_sync_at is not None and as_utc(row.last_sync_at) < floor  # lama terputus: ada yang bolong
+                if row.history_from is None or gap:
+                    row.history_from = floor
+            row.last_sync_at = now
             if error is not None or not (row.last_error or "").startswith(EXPIRING):
                 row.last_error = error
             if error is None:

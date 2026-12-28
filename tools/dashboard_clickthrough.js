@@ -109,7 +109,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.waitForSelector('#bigImg:not([hidden])');
   await page.click('#screenDlg [data-close]');
   ok('Perbesar opens the large screen and Tutup closes it');
-  await page.click('.side a[href="#pengaturan"]');
+  await page.click('.nav a[href="#pengaturan"]');
   await page.waitForFunction(() => document.querySelectorAll('.char').length === 8);
   await page.check('input[name=castMode][value=manual]');
   await page.check('input[name=castSize][value="2"]');
@@ -127,14 +127,14 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.click('#dlgOk');
   await page.waitForFunction(() => !document.querySelector('.steps li'), null, { timeout: 10000 });
   ok('Demo produk: the step can be removed');
-  await page.click('.side a[href="#live"]');
+  await page.click('.nav a[href="#live"]');
 
   // pages: each sidebar link shows exactly one view, header title follows, Back returns
-  for (const [h, title] of [['#pesanan', 'Audit pesanan'], ['#pengaturan', 'Pengaturan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan']]) {
-    await page.click(`.side a[href="${h}"]`);
+  for (const [h, title] of [['#pesanan', 'Pesanan & resi'], ['#retur', 'Retur'], ['#stok', 'Stok'], ['#performa', 'Performa toko'], ['#laba', 'Laba bersih'], ['#iklan', 'Iklan'], ['#kalkulator', 'Kalkulator'], ['#pengaturan', 'Pengaturan'], ['#akun', 'Akun dan pengguna'], ['#live', 'Pantau live'], ['#laporan', 'Laporan live']]) {
+    await page.click(`.top a[href="${h}"][data-view]`);
     await page.waitForFunction((t) => document.getElementById('viewTitle').textContent === t, title, { timeout: 3000 }).catch(() => {});
     const st = await page.evaluate(() => ({ shown: [...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id),
-      cur: document.querySelector('.side a[aria-current=page]')?.getAttribute('href'), title: document.getElementById('viewTitle').textContent }));
+      cur: document.querySelector('.top a[aria-current=page]')?.getAttribute('href'), title: document.getElementById('viewTitle').textContent }));
     check(st.shown.length === 1 && st.shown[0] === 'v-' + h.slice(1) && st.cur === h && st.title === title, `page ${h}: one view shown, menu marked, title "${st.title}"`);
   }
   await page.goBack();
@@ -151,7 +151,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.screenshot({ path: OUT + 'report.png' });
 
   // accounts (owner): add an admin piket through the dialog
-  await page.click('.side a[href="#akun"]');
+  await page.click('.ucard');
   await page.waitForSelector('#users li');
   check(await page.isVisible('#addUserBtn') && await page.isVisible('#audit'), 'owner sees Pengguna dashboard and Aktivitas admin');
   await page.click('#addUserBtn');
@@ -176,7 +176,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check(await pp.isVisible('#notOwner') && !(await pp.isVisible('#addUserBtn')) && !(await pp.isVisible('#audit')),
     'admin piket: own account only, no user list or activity log');
   check((await pp.textContent('#viewTitle')) === 'Akun saya', 'admin piket: menu says "Akun saya"');
-  await pp.click('.side a[href="#pengaturan"]');
+  await pp.click('.nav a[href="#pengaturan"]');
   await pp.waitForTimeout(500);
   check(!(await pp.isVisible('#connectShopee')) && !(await pp.isVisible('#connectTiktok')) && !(await pp.isVisible('#addShop')) && await pp.isVisible('#shopsNotOwner'), 'admin piket: no Hubungkan toko buttons');
   check(await pp.evaluate(async () => (await fetch('/api/users')).status) === 403, 'admin piket: /api/users answers 403');
@@ -204,7 +204,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
     const menu = await kp.evaluate(() => [...document.querySelectorAll('a[data-view]')].filter((a) => a.offsetParent || a.getClientRects().length).map((a) => a.dataset.view).join());
     check(menu === (name === 'desktop' ? 'pesanan' : ''), `packing ${name}: menu only shows "${menu}"`);
     check(!(await kp.isVisible('#stopBtn')) && !(await kp.isVisible('#state')), `packing ${name}: no live controls`);
-    check((await kp.getAttribute('.chipbtn[aria-pressed=true]', 'data-status')).startsWith('READY_TO_SHIP'), `packing ${name}: starts at Perlu dikirim`);
+    check((await kp.getAttribute('.stages button[aria-pressed=true]', 'data-stage')) === 'kirim', `packing ${name}: starts at Perlu dikirim`);
     check(refused.length === 0, `packing ${name}: page asks for nothing it may not see (${refused.join(' ') || 'none'})`);
     await kp.screenshot({ path: OUT + `packing-${name}.png` });
     await kp.evaluate(() => { location.hash = '#akun'; });
@@ -220,7 +220,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await page.click('#auditBtn');
   await page.waitForFunction(() => document.getElementById('audit').textContent.includes('rina'));
   ok('activity log shows rina logging in');
-  await page.click('.side a[href="#live"]');
+  await page.click('.nav a[href="#live"]');
 
   // keyboard: tab through header controls, focus outline visible
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -240,7 +240,11 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   const unlabeled = await page.$$eval('input, textarea', (els) => els.filter((e) => !(e.labels && e.labels.length)).map((e) => e.id));
   check(unlabeled.length === 0, 'every field has a <label>');
 
-  /* theme toggle removed: house style is light only */
+  await page.click('.top [data-action=theme]');
+  const dark = await page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).color, localStorage.getItem('tema')]);
+  check(dark[0] === 'dark' && dark[2] === 'dark', `dark mode switches on and is remembered (${dark.join(', ')})`);
+  await page.screenshot({ path: OUT + 'desktop-dark.png' });
+  await page.click('.top [data-action=theme]');
   // mobile
   const m = await browser.newContext({ ...devices['iPhone 13'] });
   const mp = await m.newPage();
@@ -251,9 +255,9 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   await mp.waitForTimeout(3000);
   check(await overflow(mp) <= 0, `mobile 390px: no horizontal overflow (${await overflow(mp)}px)`);
   check(await mp.isVisible('#stopBtn') && await mp.isVisible('#pauseBtn'), 'mobile: Jeda and Stop darurat visible under the header while live');
-  check(await mp.isVisible('#tabbar') && !(await mp.isVisible('.side')), 'mobile: bottom tab bar instead of the sidebar');
+  check(await mp.isVisible('#tabbar') && !(await mp.isVisible('.nav')), 'mobile: bottom tab bar instead of the top menu');
   await mp.screenshot({ path: OUT + 'mobile.png' });
-  const tabs = await mp.$$eval('#tabbar a', (as) => as.map((a) => { const r = a.getBoundingClientRect(); return [a.textContent.trim(), Math.round(r.width), Math.round(r.height)]; }));
+  const tabs = await mp.$$eval('#tabbar > *', (as) => as.filter((a) => a.offsetParent).map((a) => { const r = a.getBoundingClientRect(); return [a.textContent.trim(), Math.round(r.width), Math.round(r.height)]; }));
   check(tabs.length === 5 && tabs.every(([, w, h]) => w >= 44 && h >= 44), 'mobile: 5 tabs, each at least 44x44 (' + tabs.map((t) => t.join(' ')).join(', ') + ')');
   const covered = await mp.evaluate(() => {
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
@@ -266,16 +270,19 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check(await mp.evaluate(() => !document.getElementById('v-pesanan').hidden && document.querySelector('#tabbar a[aria-current=page]').getAttribute('href') === '#pesanan'), 'mobile: Pesanan tab opens the orders page');
   check(await overflow(mp) <= 0, `mobile: orders page has no horizontal overflow (${await overflow(mp)}px)`);
   await mp.screenshot({ path: OUT + 'mobile-orders.png' });
-  await mp.click('#tabbar a[href="#pengaturan"]');
+  await mp.click('#menuBtn');
+  await mp.click('#menuDlg a[href="#pengaturan"]');
   await mp.waitForTimeout(500);
   check(await mp.isVisible('#addShop'), 'mobile: Pengaturan shows the connect-shop controls to the owner');
   check(await overflow(mp) <= 0, `mobile: settings page has no horizontal overflow (${await overflow(mp)}px)`);
   await mp.screenshot({ path: OUT + 'mobile-settings.png' });
-  await mp.click('#tabbar a[href="#akun"]');
+  await mp.click('#menuBtn');
+  await mp.click('#menuDlg a[href="#akun"]');
   await mp.waitForSelector('#users li');
   check(await overflow(mp) <= 0, `mobile: account page has no horizontal overflow (${await overflow(mp)}px)`);
   await mp.screenshot({ path: OUT + 'mobile-accounts.png' });
-  await mp.click('#tabbar a[href="#laporan"]');
+  await mp.click('#menuBtn');
+  await mp.click('#menuDlg a[href="#laporan"]');
   await mp.click('#reportBtn');
   await mp.waitForSelector('#report dl.summary');
   check(await overflow(mp) <= 0, `mobile: report does not widen the page (${await overflow(mp)}px)`);
@@ -297,7 +304,7 @@ async function overflow(page) { return page.evaluate(() => Math.max(document.doc
   check((await page.textContent('#notices')).includes('Live berhenti'), 'stop reason shown as notice');
   await page.screenshot({ path: OUT + 'stopped.png' });
 
-  await page.click('.side [data-action=logout]');
+  await page.click('.top [data-action=logout]');
   await page.waitForSelector('#login:not([hidden])');
   ok('Keluar returns to login');
 

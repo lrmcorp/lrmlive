@@ -198,6 +198,20 @@ Jangan isi `LRMLIVE_DB_PASSWORD` atau `LRMLIVE_TOKEN_ENC_KEY` setelah deploy per
 gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
 ```
 
+### Izin API untuk halaman Resi, Laba, Iklan, Retur, dan Stok
+
+Halaman ini membaca data tambahan. Izin yang belum ada tidak mengganggu halaman lain; halaman yang terkena menampilkan pesannya.
+
+| Halaman | Shopee | TikTok Shop |
+|---|---|---|
+| Pesanan & resi | Order, Logistics | Order, Fulfillment, Logistics |
+| Laba | Payment | Finance |
+| Iklan | Ads | belum didukung, isi sebagai biaya usaha |
+| Retur | Returns | belum didukung |
+| Stok | Product | belum didukung |
+
+Setelah izin ditambah, hubungkan ulang tokonya di Pengaturan. Sinkron pertama mengambil 15 hari; riwayat lebih lama diambil dari halaman Performa.
+
 ## 5. Host, demo produk, dan layar live
 
 - **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 8 wanita buatan AI: Vania, Laras, Jessica,

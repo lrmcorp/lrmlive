@@ -312,6 +312,63 @@ class ShopeeClient:
             params["package_number"] = package_number
         return await self.call("GET", "/api/v2/logistics/get_tracking_number", params)
 
+    # Atur pengiriman dan cetak resi. Bentuk parameter dari dokumen resmi v2.logistics (lihat market/resi.py).
+    @staticmethod
+    def _pkg(order_sn: str, package_number: str | None, **extra) -> dict:
+        # Shopee menolak package_number berupa teks kosong: kolomnya tidak dikirim kalau tidak ada.
+        return {"order_sn": order_sn, **({"package_number": package_number} if package_number else {}), **extra}
+
+    async def get_shipping_parameter(self, order_sn: str, package_number: str | None = None) -> dict:
+        return await self.call("GET", "/api/v2/logistics/get_shipping_parameter", self._pkg(order_sn, package_number))
+
+    async def ship_order(self, order_sn: str, package_number: str | None, method: str, detail: dict) -> dict:
+        """method: pickup | dropoff. Tidak pernah diulang otomatis: satu panggilan berarti satu permintaan kirim."""
+        return await self.call("POST", "/api/v2/logistics/ship_order",
+                               body=self._pkg(order_sn, package_number, **{method: detail}))
+
+    async def get_document_parameter(self, orders: list[dict]) -> list[dict]:
+        r = await self.call("POST", "/api/v2/logistics/get_shipping_document_parameter", body={"order_list": orders})
+        return r.get("result_list") or []
+
+    async def create_document(self, orders: list[dict]) -> list[dict]:
+        r = await self.call("POST", "/api/v2/logistics/create_shipping_document", body={"order_list": orders})
+        return r.get("result_list") or []
+
+    async def get_document_result(self, orders: list[dict]) -> list[dict]:
+        r = await self.call("POST", "/api/v2/logistics/get_shipping_document_result", body={"order_list": orders})
+        return r.get("result_list") or []
+
+    async def download_document(self, orders: list[dict], doc_type: str) -> bytes:
+        """Berkas resi. Kalau gagal, Shopee membalas JSON berisi error, bukan berkas."""
+        path = "/api/v2/logistics/download_shipping_document"
+        token = await self._access_token()
+        ts = int(time.time())
+        q = {"partner_id": self.partner_id, "timestamp": ts, "access_token": token, "shop_id": self.shop_id,
+             "sign": sign(self._partner_key, self.partner_id, path, ts, token, self.shop_id)}
+        r = await self.http.post(f"{self.base_url}{path}", params=q, timeout=30,
+                                 json={"shipping_document_type": doc_type, "order_list": orders})
+        if r.content[:1] == b"{" or r.status_code >= 400:
+            data = _json(r, path)
+            raise ShopeeError(path, data.get("error", "") or f"http {r.status_code}", data.get("message", ""))
+        return r.content
+
+    # Keuangan, iklan, retur
+    async def get_escrow_batch(self, order_sns: list[str]) -> list[dict]:
+        r = await self.call("POST", "/api/v2/payment/get_escrow_detail_batch", body={"order_sn_list": order_sns})
+        rows = r if isinstance(r, list) else r.get("order_income_list") or []
+        return [x.get("escrow_detail") or x for x in rows]
+
+    async def get_ads_daily(self, day_from, day_to) -> list[dict]:
+        r = await self.call("GET", "/api/v2/ads/get_all_cpc_ads_daily_performance",
+                            {"start_date": day_from.strftime("%d-%m-%Y"), "end_date": day_to.strftime("%d-%m-%Y")})
+        return r if isinstance(r, list) else r.get("daily_performance") or []
+
+    async def get_return_list(self, time_from: int, time_to: int, page_no: int = 0) -> dict:
+        """Rentang waktu maksimal 15 hari."""
+        return await self.call("GET", "/api/v2/returns/get_return_list",
+                               {"page_no": page_no, "page_size": 100,
+                                "update_time_from": time_from, "update_time_to": time_to})
+
     async def update_stock(self, item_id: int, stocks: list[tuple[int, int]]) -> dict:
         """stocks: [(model_id, stok)], model_id 0 untuk produk tanpa varian. Maksimal 50 per panggilan."""
         body = {"item_id": item_id,

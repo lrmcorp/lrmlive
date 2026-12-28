@@ -177,16 +177,31 @@ class TikTokApp:
 
     # Pesanan
     async def search_orders(self, shop_id: str, update_from: int, update_to: int, page_token: str = "",
-                            page_size: int = 50) -> dict:
-        params = {"page_size": page_size, "sort_field": "update_time", "sort_order": "ASC"}
+                            page_size: int = 50, field: str = "update_time") -> dict:
+        """field: update_time | create_time."""
+        params = {"page_size": page_size, "sort_field": field, "sort_order": "ASC"}
         if page_token:
             params["page_token"] = page_token
         return await self.call(shop_id, "POST", "/order/202309/orders/search", params,
-                               {"update_time_ge": int(update_from), "update_time_lt": int(update_to)})
+                               {f"{field}_ge": int(update_from), f"{field}_lt": int(update_to)})
 
     async def get_orders(self, shop_id: str, ids: list[str]) -> list[dict]:
         data = await self.call(shop_id, "GET", "/order/202309/orders", {"ids": ",".join(ids)})
         return data.get("orders") or []
+
+    # Atur pengiriman, resi, dan rincian dana
+    async def ship_package(self, shop_id: str, package_id: str, method: str) -> dict:
+        """method: PICKUP | DROP_OFF."""
+        return await self.call(shop_id, "POST", f"/fulfillment/202309/packages/{package_id}/ship",
+                               body={"handover_method": method})
+
+    async def shipping_label(self, shop_id: str, package_id: str) -> dict:
+        """{"doc_url": alamat PDF (berlaku 24 jam), "tracking_number": resi}."""
+        return await self.call(shop_id, "GET", f"/fulfillment/202309/packages/{package_id}/shipping_documents",
+                               {"document_type": "SHIPPING_LABEL", "document_size": "A6"})
+
+    async def order_settlement(self, shop_id: str, order_id: str) -> dict:
+        return await self.call(shop_id, "GET", f"/finance/202501/orders/{order_id}/statement_transactions")
 
     # Stok dan harga (belum dipakai dashboard; menunggu sumber stok internal)
     async def update_inventory(self, shop_id: str, product_id: str, skus: list[dict]) -> dict:

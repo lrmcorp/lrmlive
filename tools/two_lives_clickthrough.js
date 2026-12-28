@@ -31,14 +31,14 @@ const state = (p) => p.evaluate(() => document.getElementById('state').dataset.s
   await page.waitForFunction(() => [...document.querySelectorAll('#comments li')].some((l) => /rina/.test(l.textContent) && /dijawab AI/.test(l.textContent)), null, { timeout: 40000 });
   check(true, 'TikTok: a typed comment is answered by the TikTok host');
   await page.screenshot({ path: OUT + 'dua-tiktok.png' });
-  await page.click('.side a[href="#pengaturan"]');
+  await page.click('.nav a[href="#pengaturan"]');
   await page.waitForFunction(() => document.getElementById('chNow').textContent.startsWith('TikTok'));
   const t = await page.textContent('#chNow');
   await page.click('[data-live=shopee]');
   await page.waitForFunction(() => document.getElementById('chNow').textContent.startsWith('Shopee'));
   const s = await page.textContent('#chNow');
   check(t.split(': ')[1] !== s.split(': ')[1], `different hosts: "${s}" and "${t}"`);
-  await page.click('.side a[href="#live"]');
+  await page.click('.nav a[href="#live"]');
   await page.waitForFunction(() => document.querySelectorAll('#comments li').length >= 2);
   check(!(await page.textContent('#comments')).includes('kak harganya berapa?') || !(await page.textContent('#comments')).includes('rina '), 'back on Shopee: its own comments return');
 

@@ -61,7 +61,7 @@ class ShopTokens:
 
 
 def verify_push(partner_key: str, url: str, body: bytes, authorization: str | None) -> bool:
-    """Notifikasi push Shopee: Authorization = HMAC-SHA256(url + "|" + body mentah, partner_key), hex."""
+    """Notifikasi push Shopee: Authorization = HMAC-SHA256(url + "|" + body mentah, push partner key), hex."""
     if not authorization or not partner_key:
         return False
     base = url.encode() + b"|" + body
@@ -405,10 +405,12 @@ class ShopeeApp:
     semua klien berbagi satu koneksi HTTP."""
 
     def __init__(self, partner_id: int, partner_key: str, vault, base_url: str = "https://partner.shopeemobile.com",
-                 live_shop_id: int = 0, timeout: float = 5.0):
+                 live_shop_id: int = 0, timeout: float = 5.0, push_key: str = ""):
         if not partner_key:
             raise RuntimeError("SHOPEE_PARTNER_KEY belum di-set")
         self.partner_id, self._partner_key, self.vault = partner_id, partner_key, vault
+        # Push ditandatangani dengan Push Partner Key sendiri. App lama tanpa kunci itu memakai partner_key.
+        self._push_key = push_key or partner_key
         self.base_url = base_url.rstrip("/")
         self.live_shop_id = int(live_shop_id or 0)
         self.http = httpx.AsyncClient(timeout=timeout)
@@ -429,7 +431,7 @@ class ShopeeApp:
         return self.client().auth_url(redirect)
 
     def verify_push(self, url: str, body: bytes, authorization: str | None) -> bool:
-        return verify_push(self._partner_key, url, body, authorization)
+        return verify_push(self._push_key, url, body, authorization)
 
     async def connect(self, code: str, shop_id: int = 0, main_account_id: int = 0, by: str | None = None) -> list[int]:
         """Tukar code dari callback login dengan token, lalu simpan setiap toko. Mengembalikan daftar shop_id.

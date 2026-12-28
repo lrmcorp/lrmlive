@@ -198,13 +198,34 @@ def test_push_route_checks_signature(settings, sm, monkeypatch):
     c = app_client(settings, sm, monkeypatch, app, market)
     body = json.dumps({"code": 3, "shop_id": 555, "timestamp": 1, "data": {"ordersn": "A1"}}).encode()
     sig = hmac.new(KEY.encode(), PUSH_URL.encode() + b"|" + body, hashlib.sha256).hexdigest()
-    assert c.post("/shopee/push", content=body, headers={"Authorization": "salah"}).status_code == 401
+    # Tombol Verify di Shopee Console: selalu 200 dengan body kosong, tapi push tanpa tanda tangan sah tidak diproses.
+    for h in ({"Authorization": "salah"}, {}):
+        r = c.post("/shopee/push", content=body, headers=h, follow_redirects=False)
+        assert r.status_code == 200 and r.content == b"" and "set-cookie" not in r.headers
+    with sm() as s:
+        assert s.query(PushEvent).count() == 0 and s.get(Order, "A1") is None
     r = c.post("/shopee/push", content=body, headers={"Authorization": sig})
-    assert r.status_code == 204 and r.content == b""
+    assert r.status_code == 200 and r.content == b""
     with sm() as s:
         ev = s.query(PushEvent).one()
         assert ev.code == 3 and ev.data == {"ordersn": "A1"} and ev.platform == "shopee"
         assert s.get(Order, "A1").shop_id == "555"  # push langsung menarik pesanan itu
+
+
+def test_push_uses_its_own_key(settings, sm, monkeypatch):
+    app, market, vault = make_market(sm, FakeShopee())
+    own = ShopeeApp(app.partner_id, KEY, vault, push_key="kunci-push")
+    c = app_client(settings, sm, monkeypatch, own, None)
+    body = json.dumps({"code": 0, "data": {"verify_info": "uji"}}).encode()
+    for key, n in ((KEY, 0), ("kunci-push", 1)):  # partner_key untuk API tidak lagi berlaku untuk push
+        sig = hmac.new(key.encode(), PUSH_URL.encode() + b"|" + body, hashlib.sha256).hexdigest()
+        r = c.post("/shopee/push", content=body, headers={"Authorization": sig})
+        assert r.status_code == 200 and r.content == b""
+        with sm() as s:
+            assert s.query(PushEvent).count() == n
+    bad = b"[1, 2"
+    sig = hmac.new(b"kunci-push", PUSH_URL.encode() + b"|" + bad, hashlib.sha256).hexdigest()
+    assert c.post("/shopee/push", content=bad, headers={"Authorization": sig}).status_code == 200
 
 
 def connect_shop(c, anon, shop_id, code):
@@ -327,7 +348,8 @@ def test_not_configured(settings, sm, monkeypatch):
     assert st["shopee"]["configured"] is False and st["tiktok"]["configured"] is False and st["shops"] == []
     assert c.get("/shopee/connect", follow_redirects=False).status_code == 409
     assert c.get("/tiktok/connect", follow_redirects=False).status_code == 409
-    assert c.post("/shopee/push", content=b"{}").status_code == 401
+    r = c.post("/shopee/push", content=b"{}")
+    assert r.status_code == 200 and r.content == b""
     assert c.post("/tiktok/webhook", content=b"{}").status_code == 401
 
 

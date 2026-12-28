@@ -8,6 +8,7 @@ Semua rahasia disimpan sebagai file di `deploy/secrets/` di server, **tidak pern
 ```bash
 mkdir -p deploy/secrets && chmod 700 deploy/secrets
 printf '%s' 'PARTNER_KEY_DARI_SHOPEE'        > deploy/secrets/shopee_partner_key
+printf '%s' 'PUSH_PARTNER_KEY_DARI_SHOPEE'   > deploy/secrets/shopee_push_partner_key  # khusus push, beda dari partner_key
 python -m livehost.main gen-key               > deploy/secrets/token_enc_key        # kunci enkripsi token toko
 python -m livehost.main hash-password         > deploy/secrets/admin_password_hash  # password dashboard
 python -c "import secrets;print(secrets.token_hex(32))" > deploy/secrets/session_secret

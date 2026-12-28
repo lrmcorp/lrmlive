@@ -57,7 +57,8 @@ def make_shopee_app(s: Settings, vault):
 
     if not (s.shopee_partner_id and s.shopee_partner_key):
         return None
-    return ShopeeApp(s.shopee_partner_id, s.shopee_partner_key, vault, s.shopee_base_url, s.shopee_shop_id)
+    return ShopeeApp(s.shopee_partner_id, s.shopee_partner_key, vault, s.shopee_base_url, s.shopee_shop_id,
+                     push_key=s.shopee_push_partner_key or "")
 
 
 def make_tiktok_app(s: Settings, vault):

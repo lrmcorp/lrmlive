@@ -113,6 +113,11 @@ class Settings:
 
     # Rahasia dibaca saat dibutuhkan, tidak disimpan di dataclass agar tidak bocor lewat repr.
     @property
+    def shopee_push_partner_key(self) -> str | None:
+        """Kunci tanda tangan push (Console: Push Mechanism). Berbeda dari partner_key untuk API."""
+        return secret("SHOPEE_PUSH_PARTNER_KEY")
+
+    @property
     def shopee_partner_key(self) -> str | None:
         return secret("SHOPEE_PARTNER_KEY")
 

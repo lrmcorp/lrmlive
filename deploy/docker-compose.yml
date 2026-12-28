@@ -36,6 +36,7 @@ services:
       LIVETALKING_URL: http://livetalking:8010
       LIVETALKING_CONTROL_URL: http://livetalking:8011
       SHOPEE_PARTNER_KEY_FILE: /run/secrets/shopee_partner_key
+      SHOPEE_PUSH_PARTNER_KEY_FILE: /run/secrets/shopee_push_partner_key
       TOKEN_ENC_KEY_FILE: /run/secrets/token_enc_key
       ADMIN_PASSWORD_HASH_FILE: /run/secrets/admin_password_hash
       SESSION_SECRET_FILE: /run/secrets/session_secret
@@ -49,7 +50,7 @@ services:
       ELEVENLABS_API_KEY_FILE: /run/secrets/elevenlabs_api_key
       TZ: Asia/Jakarta
     entrypoint: ["/bin/sh", "-c", "export ANTHROPIC_API_KEY=$$(cat $$ANTHROPIC_API_KEY_FILE) && PGPASSWORD=$$(cat /run/secrets/db_password) exec python -m livehost.main \"$$@\"", "--"]
-    secrets: [shopee_partner_key, token_enc_key, admin_password_hash, session_secret, anthropic_api_key, db_password,
+    secrets: [shopee_partner_key, shopee_push_partner_key, token_enc_key, admin_password_hash, session_secret, anthropic_api_key, db_password,
               tiktok_app_key, tiktok_app_secret, tiktok_service_id, tiktok_stream_url, tiktok_stream_key, elevenlabs_api_key]
     volumes: [appdata:/app/data]
     networks:
@@ -91,6 +92,7 @@ networks:
 
 secrets:
   shopee_partner_key: {file: ./secrets/shopee_partner_key}
+  shopee_push_partner_key: {file: ./secrets/shopee_push_partner_key}
   token_enc_key: {file: ./secrets/token_enc_key}
   admin_password_hash: {file: ./secrets/admin_password_hash}
   session_secret: {file: ./secrets/session_secret}

@@ -63,6 +63,10 @@ Sama seperti `arah` dan `agent`. Caddy menerbitkan sertifikatnya sendiri dalam b
 - **Live Push**: callback URL `https://live.hasseedev.com/shopee/push`, lalu centang minimal
   kode 3 (status pesanan) dan 4 (nomor resi). Kode 2 (izin toko dicabut) dan 12 (otorisasi hampir habis) disarankan,
   supaya dashboard langsung menandai toko yang perlu login ulang.
+  Tombol **Verify** cukup butuh balasan 200 dengan body kosong; server membalasnya walaupun kunci push belum diisi.
+- Catat **Live Push Partner Key** di halaman Push Mechanism. Kunci ini berbeda dari Live Partner Key dan dipakai memeriksa
+  tanda tangan push. Simpan di `deploy/secrets/shopee_push_partner_key`. Push dengan tanda tangan salah dijawab 200 tapi
+  diabaikan; cek dengan `sudo docker compose -f deploy/docker-compose.yml logs app | grep "Push Shopee"`.
 - Catat **Partner ID** dan **Partner Key** (Test dulu, Live setelah app disetujui Go Live).
 
 ### b. Isi di VPS (OrcaTerm)
@@ -172,6 +176,7 @@ tanpa secret itu langkah deploy dilewati, test tetap jalan.
 | `VPS_SSH_KEY` | kunci privat SSH untuk `ubuntu@43.152.240.47` |
 | `CLAUDE_API_KEY` | API key Claude |
 | `SHOPEE_PARTNER_KEY` | partner_key Shopee (Test Key dulu, Live Key setelah Go Live) |
+| `SHOPEE_PUSH_PARTNER_KEY` | Push Partner Key dari halaman Push Mechanism, beda dari partner_key |
 | `LRMLIVE_ADMIN_PASSWORD_HASH` | opsional, hasil `python -m livehost.main hash-password`, hanya dipakai untuk akun `admin` di database yang masih kosong |
 | `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, `TIKTOK_SERVICE_ID` | kunci app TikTok Shop (lihat bagian 4) |
 

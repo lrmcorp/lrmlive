@@ -187,7 +187,7 @@ Jangan isi `LRMLIVE_DB_PASSWORD` atau `LRMLIVE_TOKEN_ENC_KEY` setelah deploy per
 ## Yang jalan di VPS
 
 - `db` (Postgres 16) dan `app` dalam mode siaga (`python -m livehost.main serve`): dashboard, sinkron produk, mesin balas komentar.
-  Live baru dimulai dari dashboard.
+  Live dimulai dengan perintah di bagian 5.
 - Avatar (`livetalking`) dan relay video ada di profil `avatar` dan tidak ikut jalan, karena VPS ini tidak punya GPU.
 - Data aplikasi di volume Docker `lrmlive_appdata`, database di `lrmlive_pgdata`. Keduanya tidak terhapus saat deploy ulang.
 - Log update otomatis: `journalctl -u lrmlive-update -n 30`.
@@ -198,10 +198,24 @@ Jangan isi `LRMLIVE_DB_PASSWORD` atau `LRMLIVE_TOKEN_ENC_KEY` setelah deploy per
 gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
 ```
 
+### Izin API untuk halaman Resi, Laba, Iklan, Retur, dan Stok
+
+Halaman ini membaca data tambahan. Izin yang belum ada tidak mengganggu halaman lain; halaman yang terkena menampilkan pesannya.
+
+| Halaman | Shopee | TikTok Shop |
+|---|---|---|
+| Pesanan & resi | Order, Logistics | Order, Fulfillment, Logistics |
+| Laba | Payment | Finance |
+| Iklan | Ads | belum didukung, isi sebagai biaya usaha |
+| Retur | Returns | belum didukung |
+| Stok | Product | belum didukung |
+
+Setelah izin ditambah, hubungkan ulang tokonya di Pengaturan. Sinkron pertama mengambil 15 hari; riwayat lebih lama diambil dari halaman Performa.
+
 ## 5. Host, demo produk, dan layar live
 
 - **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 8 wanita buatan AI: Vania, Laras, Jessica,
-  Citra, Felicia, Nadia, Clarissa, dan Yola. Bawaannya **Otomatis**: tiap live memakai host yang paling lama tidak tampil.
+  Citra, Felicia, Nadia, Clarissa, dan Yola. Bawaannya **Otomatis**: tiap live memakai host lain, bergantian di antara 4 host per toko.
   Bisa juga dipilih sendiri. Satu live bisa dibawakan satu host, atau dua host di kiri dan kanan yang bicara bergantian.
   Satu host hanya untuk satu toko (aturan 4).
 - **Detail karakter:** `livehost/media/hosts/<id>/host.json` (penampilan, sifat, cara bicara, kalimat khas). Dashboard, prompt
@@ -228,6 +242,14 @@ gitleaks protect --staged --redact   # tolak kunci di file yang akan di-commit
   siaran dari software luar. Live dibuka, diakhiri, dan produknya disematkan di TikTok. TikTok tidak menyediakan API publik
   untuk komentar, jadi admin meneruskannya lewat kartu yang sama. Jalur ini belum diuji dengan akun sungguhan.
 
+- **Shopee dan TikTok bersamaan:** perintah live di bawah dengan `run --platform both --title "Live Malam"`. Keduanya jalan dalam satu
+  proses, dengan host, suara, chat, dan tombol stop sendiri-sendiri. Pilih **Shopee** atau **TikTok** di bagian atas dashboard untuk
+  menentukan live yang dilihat dan dikendalikan; pilihan host dan mode chat juga disimpan per platform. Kalau salah satu gagal
+  dimulai atau berhenti, yang lain tetap jalan. TikTok tetap latihan selama `TIKTOK_AI_LIVE_APPROVAL_REF` kosong.
+  Dua video 720x1280 memakai sekitar 1,6 inti prosesor (diukur di komputer pengembangan, bukan di server ini), dan biaya
+  otak AI serta suara menjadi dua kali lipat. Host tidak pernah sama di kedua live. Dalam mode otomatis tiap toko bergantian
+  memakai 4 host, supaya 4 lainnya tersedia untuk toko lain (aturan 4).
+
 Dashboard hanya melihat live yang jalan di proses yang sama. Untuk live, ganti container siaga dengan container live,
 supaya `live.hasseedev.com` menampilkan layarnya (perintah ini belum diuji di server sungguhan):
 
@@ -241,7 +263,7 @@ sudo docker compose -f deploy/docker-compose.yml run -d --rm --use-aliases --nam
 
 Jangan merge ke `main` selama live: update otomatis akan menyalakan lagi container siaga.
 
-Untuk mengakhiri live, klik **Stop darurat** di dashboard dulu supaya sesi di Shopee ikut ditutup, lalu kembali ke mode siaga:
+Untuk mengakhiri live, klik **Stop darurat** di dashboard dulu (untuk tiap platform yang live) supaya sesi di Shopee ikut ditutup, lalu kembali ke mode siaga:
 
 ```bash
 sudo docker stop -t 30 lrmlive-live; sudo docker compose -f deploy/docker-compose.yml up -d app

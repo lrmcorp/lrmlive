@@ -169,6 +169,8 @@ class MarketShop(Base):
     connected_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_sync_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Pesanan yang dibuat sejak waktu ini sudah lengkap di database; sebelum itu belum pernah diambil.
+    history_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Order(Base):
@@ -200,6 +202,13 @@ class Order(Base):
     shop_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     raw_status: Mapped[str | None] = mapped_column(String(40), nullable=True)  # status asli platform
+    # Halaman Pesanan & resi: kapan pengiriman diatur dan resi dicetak dari dashboard ini.
+    arranged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    printed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    printed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Rincian dana dari platform: {"net": dana bersih, "fees": {nama: jumlah}, "refund": jumlah}. Lihat market/extras.py.
+    income: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    income_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SkuPack(Base):
@@ -210,6 +219,83 @@ class SkuPack(Base):
     pcs_per_carton: Mapped[int] = mapped_column(Integer)
     updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SkuCost(Base):
+    """HPP (harga pokok) satu kode barang, diisi pemilik. Dipakai halaman Laba."""
+
+    __tablename__ = "sku_cost"
+    sku: Mapped[str] = mapped_column(String(320), primary_key=True)
+    cost: Mapped[float] = mapped_column(Float)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class BizCost(Base):
+    """Biaya usaha di luar marketplace (gaji, sewa, kemasan). Biaya bulanan dibagi rata per hari."""
+
+    __tablename__ = "biz_cost"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80))
+    amount: Mapped[float] = mapped_column(Float)
+    kind: Mapped[str] = mapped_column(String(10))  # sekali | harian | bulanan
+    start_day: Mapped[str] = mapped_column(String(10))  # TTTT-BB-HH, WIB
+    end_day: Mapped[str | None] = mapped_column(String(10), nullable=True)  # kosong = masih berjalan
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AdSpend(Base):
+    """Iklan Shopee per toko per hari, dari API iklan. Belum termasuk PPN."""
+
+    __tablename__ = "ad_spend"
+    __table_args__ = (UniqueConstraint("platform", "shop_id", "day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(String(16))
+    shop_id: Mapped[str] = mapped_column(String(64))
+    day: Mapped[str] = mapped_column(String(10))
+    expense: Mapped[float] = mapped_column(Float, default=0)
+    gmv: Mapped[float] = mapped_column(Float, default=0)
+    clicks: Mapped[int] = mapped_column(Integer, default=0)
+    impressions: Mapped[int] = mapped_column(BigInteger, default=0)
+    orders: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ReturnRec(Base):
+    """Permintaan retur Shopee. Foto dan data pembeli tidak disimpan."""
+
+    __tablename__ = "return_rec"
+    return_sn: Mapped[str] = mapped_column(String(64), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(16), default="shopee")
+    shop_id: Mapped[str] = mapped_column(String(64))
+    order_id: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(40), default="")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    refund_amount: Mapped[float] = mapped_column(Float, default=0)
+    items: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    tracking_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    create_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class StockItem(Base):
+    """Stok per varian di tiap toko Shopee, salinan terakhir dari Shopee."""
+
+    __tablename__ = "stock_item"
+    __table_args__ = (UniqueConstraint("platform", "shop_id", "item_id", "model_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(String(16))
+    shop_id: Mapped[str] = mapped_column(String(64), index=True)
+    item_id: Mapped[int] = mapped_column(BigInteger)
+    model_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    name: Mapped[str] = mapped_column(String(300), default="")
+    variant: Mapped[str] = mapped_column(String(300), default="")
+    sku: Mapped[str] = mapped_column(String(320), default="")
+    stock: Mapped[int] = mapped_column(Integer, default=0)
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class PushEvent(Base):

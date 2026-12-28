@@ -10,3 +10,4 @@ numpy>=1.26
 opencv-python-headless>=4.9  # gerak badan host, 25 frame per detik tanpa GPU
 cryptography>=42
 python-multipart>=0.0.9
+pypdf>=5.0  # menggabungkan resi dari beberapa kurir jadi satu PDF

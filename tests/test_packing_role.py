@@ -42,6 +42,7 @@ def test_every_other_route_is_refused(pair):
         url = path.replace("{sku:path}", "A1")
         for name in ("{uid}", "{cid}", "{did}", "{sid}", "{row_id}"):
             url = url.replace(name, "1")
+        url = url.replace("{kind}", "stok")
         assert "{" not in url, path
         for method in route.methods - {"HEAD", "OPTIONS"}:
             if (method, path) in PACKING_OK:

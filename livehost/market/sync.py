@@ -19,6 +19,8 @@ from ..shopee.client import ShopeeError
 from ..shopee.orders import PUSH_ORDER_STATUS, PUSH_TRACKING_NO, OrderSyncJob, mark_event
 from ..tiktok.client import TikTokError
 from ..tiktok.orders import TikTokOrderSync
+from .extras import Extras
+from .resi import ResiDesk
 from .vault import CONNECTED, DISCONNECTED, EXPIRING, NEEDS_LOGIN
 
 log = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class MarketSync:
         self.jobs: dict[tuple[str, str], object] = {}
         self.last_run = None
         self._lock = asyncio.Lock()
+        self.desk, self.extras = ResiDesk(sm, self), Extras(sm, self)
 
     def job(self, platform: str, shop_id: str):
         k = (platform, str(shop_id))
@@ -68,7 +71,8 @@ class MarketSync:
                     continue
                 n = await job.run_once()
                 total += n
-                self.vault.record_sync(row.platform, row.shop_id, n, job.last_error)
+                self.vault.record_sync(row.platform, row.shop_id, n, job.last_error,
+                                       window=None if job.last_error else job.lookback)
                 if needs_login(job.last_exc):
                     self.vault.set_status(row.platform, row.shop_id, NEEDS_LOGIN,
                                           "Izin toko habis atau dicabut. Hubungkan ulang dari dashboard.")

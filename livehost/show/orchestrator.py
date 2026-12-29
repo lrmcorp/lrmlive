@@ -128,7 +128,7 @@ class CastPlan:
             return self.ids
         with sm() as s:
             row = s.get(AppSetting, "cast_history")
-            owners = {h.host_id: h.shop_id for h in s.scalars(select(HostShop))} if shop_id else {}
+            owners = {h.host_id: h.shop_id for h in s.scalars(select(HostShop)) if h.host_id in CHARACTERS} if shop_id else {}
         taken = {c for c, shop in owners.items() if shop != shop_id} | set(avoid)
         mine = [c for c, shop in owners.items() if shop == shop_id]
         # Setengah host disisakan untuk toko lain. Tanpa ini, pergantian otomatis di Shopee lama-lama memiliki

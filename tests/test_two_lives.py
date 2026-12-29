@@ -85,9 +85,9 @@ def test_auto_rotation_leaves_hosts_for_the_other_shop(settings, sm):
         claim_hosts(sm, ids, 1)
         remember_cast(sm, ids)
         seen |= set(ids)
-    assert len(seen) == 4 and len(CastPlan(size=2).pick(sm, 7495)) == 2
+    assert len(seen) == 2 and len(CastPlan(size=2).pick(sm, 7495)) == 2
     with sm() as s:
-        assert len(list(s.scalars(select(HostShop)))) == 4
+        assert len(list(s.scalars(select(HostShop)))) == 2
 
 
 def test_same_host_is_refused_or_gives_way(settings, sm):
@@ -98,11 +98,11 @@ def test_same_host_is_refused_or_gives_way(settings, sm):
     with pytest.raises(RuleViolation):
         b.set_cast(CastPlan(False, 1, list(a.cast)))
     # Pilihan tiap platform diingat sendiri-sendiri.
-    b.set_cast(CastPlan(False, 1, ["yola"]))
+    b.set_cast(CastPlan(False, 1, ["aisyah"]))
     b.set_chat_reply(False)
     a2, b2 = two(settings, sm)
-    assert (a2.cast, b2.cast) == (a.cast, ["yola"]) and a2.chat_reply and not b2.chat_reply
-    assert set(a.cast) | {"yola"} <= set(CHARACTERS)
+    assert (a2.cast, b2.cast) == (a.cast, ["aisyah"]) and a2.chat_reply and not b2.chat_reply
+    assert set(a.cast) | {"aisyah"} <= set(CHARACTERS)
 
 
 def test_dashboard_controls_only_the_named_live(settings, sm, monkeypatch):

@@ -1,7 +1,6 @@
 """Host AI membaca chat, menjawab, dan bereaksi di live TikTok."""
 
 import asyncio
-import math
 
 import numpy as np
 import pytest
@@ -14,7 +13,9 @@ from livehost.db import Comment, HostShop, LiveSession, Utterance
 from livehost.main import build, main
 from livehost.media import characters as ch
 from livehost.media.speech import NullTTS
-from livehost.media.stage import GESTURES, Stage, gesture
+from livehost.media.acting import GESTURES, Actor
+from livehost.media.rig import Pose
+from livehost.media.stage import Stage
 from livehost.tiktok.live import TikTokLive
 
 
@@ -75,19 +76,20 @@ def test_reaction_lines_make_no_product_claims():
 
 
 @pytest.mark.parametrize("kind", GESTURES)
-def test_gesture_is_smooth(kind):
-    path = np.array([gesture(kind, i / 25) for i in range(math.ceil(GESTURES[kind] * 25) + 3)])
-    assert not path[0].any() and not path[-1].any()
-    assert np.abs(np.diff(path, axis=0)).max() < .012  # tidak ada lompatan antar frame
-    assert np.abs(path).max() > .01
+def test_gesture_moves_the_body_and_ends_smoothly(kind):
+    def path(moves):
+        a = Actor(seed=2)
+        return np.array([[p.yaw, p.pitch, p.roll, p.near * 10, p.smile * 10, p.hands[0] * 50] for p in (a.pose(i / 25, None, 0, moves) for i in range(150))])
+
+    plain, react = path(()), path([(kind, 1.)])
+    assert (plain[:25] == react[:25]).all() and np.abs(react - plain).max() > 1.5
+    assert np.abs(np.diff(react, axis=0)).max() < 2.2  # tidak ada lompatan antar frame
 
 
 def test_leaning_in_changes_picture_but_not_the_table():
-    still = ch.scene(["vania"], 360, 640, [(0, 0, 0, 0, 0, 1, 1)])
-    near = ch.scene(["vania"], 360, 640, [(0, 0, 0, 0, 0, 1, 1.085)])
-    ty = round(ch.TABLE_Y * 640)
-    assert np.abs(still[:ty].astype(int) - near[:ty]).mean() > 2 and (still[ty:] == near[ty:]).all()
-    assert (still == ch.scene(["vania"], 360, 640, [(0, 0, 0, 0)])).all()
+    still, near = (ch.scene(["michelle"], 360, 640, [Pose(near=n)]).astype(int) for n in (0, 1))
+    ty = round(ch._place(["michelle"], 360, 640, False)[0]) + 8
+    assert np.abs(still[:ty] - near[:ty]).mean() > 2 and np.abs(still[ty:] - near[ty:]).max() <= 6
 
 
 def test_busy_chat_does_not_pile_up_gestures():

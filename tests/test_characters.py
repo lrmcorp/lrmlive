@@ -7,7 +7,9 @@ import shutil
 import subprocess
 import time
 import wave
+from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -18,9 +20,12 @@ from livehost.dashboard.app import Ctx, create_app, hash_password
 from livehost.db import DemoStep, HostShop, Product, make_sessionmaker
 from livehost.main import build
 from livehost.media import characters as ch
+from livehost.media import lips, rig
+from livehost.media.acting import GESTURES, Actor, Line
 from livehost.media.compositor import Compositor
 from livehost.media.speech import AudioClip, NullAvatar, NullTTS, repitch, wav_duration
-from livehost.media.stage import RATE, Stage, decode_wav, mouth_track, pose
+from livehost.media.rig import Pose
+from livehost.media.stage import RATE, Stage, decode_wav
 from livehost.shopee.mock import MockLive
 from livehost.show.orchestrator import CastPlan, RuleViolation, claim_hosts
 
@@ -53,21 +58,26 @@ def dash(settings, sm, monkeypatch):
     return app, c, orch
 
 
-def test_eight_women_fully_described_and_moving():
-    assert len(ch.CHARACTERS) == 8 and {c.gender for c in ch.CHARACTERS.values()} == {"perempuan"}
+def test_four_women_fully_described_and_moving():
+    assert list(ch.CHARACTERS) == ["michelle", "angela", "wulan", "aisyah"]
+    assert {c.gender for c in ch.CHARACTERS.values()} == {"perempuan"}
     assert {c.group for c in ch.CHARACTERS.values()} == {"Chindo", "Non-Chindo"}
+    assert len({c.motion for c in ch.CHARACTERS.values()}) == 4  # sifat geraknya berbeda
     for cid, c in ch.CHARACTERS.items():
         assert all((c.look, c.face, c.hair, c.outfit, c.personality, c.speech)) and len(c.phrases) >= 3, cid
-        shut, wide, blink = (ch.scene([cid], 180, 320, [m]) for m in ((0, 0, 0, 0), (4, 0, 0, 0), (0, 2, 0, 0)))
-        assert shut.shape == (320, 180, 3) and (shut != wide).any() and (shut != blink).any(), cid
-    assert ch.scene(["vania"], 180, 320, [(0, 0, -2, 3)]).shape == (320, 180, 3)
+        rest = ch.scene([cid], 180, 320)
+        assert rest.shape == (320, 180, 3)
+        for p in (Pose(open=6), Pose(open=3, wide=-1), Pose(lid=1), Pose(gaze=(1, 0)), Pose(yaw=6), Pose(pitch=5), Pose(roll=4),
+                  Pose(lean=2), Pose(near=1), Pose(twist=6), Pose(breath=1), Pose(shrug=(.05, .05)), Pose(hands=(.1, .1)),
+                  Pose(brow=1), Pose(smile=1)):
+            assert (rest != ch.scene([cid], 180, 320, [p])).any(), (cid, p)
 
 
 def test_two_hosts_side_by_side_only_speaker_moves():
-    st = Stage(["vania", "laras"])
+    st = Stage(["wulan", "aisyah"])
     w, h = 180, 320
     quiet = ch.scene(st.cast, w, h)
-    talk = ch.scene(st.cast, w, h, [(0, 0, 0, 0), (4, 0, 0, 0)])
+    talk = ch.scene(st.cast, w, h, [Pose(), Pose(open=6)])
     diff = (quiet != talk).any(axis=(0, 2))
     assert diff[w // 2:].any() and not diff[: w // 2].any()  # hanya host kanan
     panel = np.full((*ch.panel_size(w, h)[::-1], 3), (0, 0, 255), np.uint8)
@@ -76,9 +86,26 @@ def test_two_hosts_side_by_side_only_speaker_moves():
 
 def test_mouth_follows_sound():
     pcm = np.concatenate([decode_wav(tone(.4).wav), np.zeros(RATE // 2, np.int16)])
-    track = mouth_track(pcm)
-    assert max(track[:8]) >= 3 and track[-1] == 0
+    track = lips.track(pcm)
+    assert len(track) == int(len(pcm) / RATE * 25) and (track[-8:] == 0).all()  # diam: bibir menutup
+    assert not lips.track(np.zeros(RATE, np.int16)).any() and len(lips.track(np.zeros(10, np.int16))) == 0
     assert len(decode_wav(tone(1, 44100, 2).wav)) == pytest.approx(RATE, abs=2)
+
+
+def vowel(f1, f2, sec=.35):
+    """Bunyi vokal sederhana: getaran pita suara yang disaring dua resonansi rongga mulut."""
+    t = np.arange(int(sec * RATE)) / RATE
+    x = sum(np.sin(2 * np.pi * 210 * k * t) * (1 / (1 + ((210 * k - f1) / 90) ** 2) + .5 / (1 + ((210 * k - f2) / 130) ** 2) + .01)
+            for k in range(1, 36))
+    return x * np.hanning(len(t)) ** .3
+
+
+def test_lips_change_shape_with_the_vowel():
+    sound = np.concatenate([np.concatenate([vowel(*f), np.zeros(RATE // 5)]) for f in ((850, 1500), (330, 2700), (350, 800))])
+    pcm = (sound / np.abs(sound).max() * 20000).astype(np.int16)
+    a, i, u = (lips.track(pcm)[int(k * .55 * 25) + 2:int(k * .55 * 25) + 8].mean(0) for k in range(3))
+    assert a[0] > i[0] and a[0] > u[0]  # a paling terbuka
+    assert i[1] > u[1] + .5  # i melebar, u mengerucut
 
 
 def test_interrupt_closes_mouth_and_drops_sound():
@@ -90,7 +117,7 @@ def test_interrupt_closes_mouth_and_drops_sound():
         assert st.speaking and any(st.pcm(2000))
         t.cancel()
         await asyncio.gather(t, return_exceptions=True)
-        return st.speaking, any(st.pcm(2000)), st.mouth(time.monotonic())
+        return st.speaking, any(st.pcm(2000)), st.poses(time.monotonic())[0].open
 
     assert asyncio.run(go()) == (False, False, 0)
 
@@ -101,19 +128,19 @@ def cast(c, **kw):
 
 def test_choice_applies_persists_and_changes_style(settings, sm, dash):
     _, c, orch = dash
-    assert c.get("/api/characters").json()["selected"] == ["vania"]
-    assert cast(c, ids=["nadia"]).status_code == 200
+    assert c.get("/api/characters").json()["selected"] == ["michelle"]
+    assert cast(c, ids=["wulan"]).status_code == 200
     for prompt in (orch.replies.system, orch.script.system):
-        nadia = ch.CHARACTERS["nadia"]
-        assert all(x in prompt for x in ("Namamu Nadia", nadia.look, nadia.hair, nadia.outfit, nadia.speech, *nadia.phrases))
-        assert "Vania" not in prompt and prompt.index("ATURAN WAJIB") < prompt.index("Namamu Nadia")
-    assert make(settings, sm)[0].cast == ["nadia"]  # setelah restart
+        host = ch.CHARACTERS["wulan"]
+        assert all(x in prompt for x in ("Namamu Wulan", host.look, host.hair, host.outfit, host.speech, *host.phrases))
+        assert "Michelle" not in prompt and prompt.index("ATURAN WAJIB") < prompt.index("Namamu Wulan")
+    assert make(settings, sm)[0].cast == ["wulan"]  # setelah restart
     other = list(ch.STUDIOS)[-1]
-    assert cast(c, size=2, ids=["yola", "felicia"], studio=other).status_code == 200
+    assert cast(c, size=2, ids=["aisyah", "angela"], studio=other).status_code == 200
     again = make(settings, sm)[0]
-    assert again.cast == ["yola", "felicia"] and again.stage.studio == other and "Yola dan Felicia" in again.script.system
-    assert cast(c, ids=["tidakada"]).status_code == 404 and cast(c, size=2, ids=["yola", "yola"]).status_code == 404
-    assert cast(c, size=2, ids=["yola"]).status_code == 422 and cast(c, ids=["yola"], studio="x").status_code == 404
+    assert again.cast == ["aisyah", "angela"] and again.stage.studio == other and "Aisyah dan Angela" in again.script.system
+    assert cast(c, ids=["tidakada"]).status_code == 404 and cast(c, size=2, ids=["aisyah", "aisyah"]).status_code == 404
+    assert cast(c, size=2, ids=["aisyah"]).status_code == 422 and cast(c, ids=["aisyah"], studio="x").status_code == 404
 
 
 def test_each_live_gets_different_hosts(settings, sm):
@@ -127,15 +154,13 @@ def test_each_live_gets_different_hosts(settings, sm):
         await orch.emergency_stop("selesai")
         return orch.cast
 
-    for _ in range(9):
+    for _ in range(5):
         seen += asyncio.run(one())
-    # Empat host bergantian per toko; empat lainnya disisakan untuk live di platform satunya.
-    assert len(set(seen)) == 4 and all(seen[i] == seen[i + 4] != seen[i + 1] for i in range(5))
+    # Dua host bergantian per toko; dua lainnya disisakan untuk live di platform satunya.
+    assert len(set(seen)) == 2 and all(seen[i] == seen[i + 2] != seen[i + 1] for i in range(3))
     orch, _ = make(settings, sm)
     orch.set_cast(CastPlan(auto=True, size=2))
-    pair = asyncio.run(one())
-    assert len(pair) == 2 and not set(pair) & {seen[-1]}
-    assert not set(pair) & set(asyncio.run(one()))
+    assert set(asyncio.run(one())) == set(seen)
 
 
 def test_duo_takes_turns_with_own_voice(settings, sm):
@@ -143,7 +168,7 @@ def test_duo_takes_turns_with_own_voice(settings, sm):
 
     async def go():
         orch, _ = make(settings, sm)
-        orch.set_cast(CastPlan(auto=False, size=2, ids=["jessica", "nadia"]))
+        orch.set_cast(CastPlan(auto=False, size=2, ids=["michelle", "wulan"]))
         said, real = [], orch.speaker.say
 
         async def say(text, who=None):
@@ -160,20 +185,28 @@ def test_duo_takes_turns_with_own_voice(settings, sm):
         return said, orch.speaker.voices
 
     said, voices = asyncio.run(go())
-    assert said[:4] == ["jessica", "nadia"] * 2 and voices["jessica"][1] != voices["nadia"][1]
+    assert said[:4] == ["michelle", "wulan"] * 2 and voices["michelle"][1] != voices["wulan"][1]
     high = repitch(tone(1), 1.06)
     assert wav_duration(high.wav) == pytest.approx(1 / 1.06, abs=.01) and high.duration == pytest.approx(1 / 1.06)
 
 
 def test_host_belongs_to_one_shop(sm):
-    claim_hosts(sm, ["vania", "laras"], 1)
-    claim_hosts(sm, ["vania"], 1)
-    claim_hosts(sm, ["yola"], 2)
+    claim_hosts(sm, ["michelle", "wulan"], 1)
+    claim_hosts(sm, ["michelle"], 1)
+    claim_hosts(sm, ["aisyah"], 2)
     with pytest.raises(RuleViolation):
-        claim_hosts(sm, ["yola"], 1)
-    assert "yola" not in CastPlan(size=2).pick(sm, 1) and CastPlan().pick(sm, 2)[0] not in ("vania", "laras")
+        claim_hosts(sm, ["aisyah"], 1)
+    assert "aisyah" not in CastPlan(size=2).pick(sm, 1) and CastPlan().pick(sm, 2)[0] not in ("michelle", "wulan")
     with sm() as s:
-        assert {(b.host_id, b.shop_id) for b in s.query(HostShop)} == {("vania", 1), ("laras", 1), ("yola", 2)}
+        assert {(b.host_id, b.shop_id) for b in s.query(HostShop)} == {("michelle", 1), ("wulan", 1), ("aisyah", 2)}
+
+
+def test_hosts_that_no_longer_exist_do_not_block_the_shop(sm):
+    with sm() as s:
+        for old in ("vania", "laras", "yola"):
+            s.add(HostShop(host_id=old, shop_id=1))
+        s.commit()
+    assert CastPlan(size=2).pick(sm, 1) == ["michelle", "angela"]
 
 
 def png(color=(0, 0, 255), size=(400, 300)):
@@ -250,11 +283,11 @@ def test_only_owner_changes_character_and_login_needed(dash):
     app, c, _ = dash
     c.post("/api/users", json={"username": "piket", "name": "Piket", "role": "admin", "password": "password-piket-1"})
     p = TestClient(app)
-    for path in ("/api/preview.jpg", "/api/characters", "/api/characters/vania.jpg", "/api/activity"):
+    for path in ("/api/preview.jpg", "/api/characters", "/api/characters/michelle.jpg", "/api/activity"):
         assert p.get(path).status_code == 401, path
     p.post("/api/login", json={"username": "piket", "password": "password-piket-1"})
     assert p.get("/api/preview.jpg").status_code == 200
-    assert cast(p, ids=["laras"]).status_code == 403
+    assert cast(p, ids=["wulan"]).status_code == 403
 
 
 def test_preview_shows_ai_label_and_live_frame(dash):
@@ -266,7 +299,7 @@ def test_preview_shows_ai_label_and_live_frame(dash):
     r = c.get("/api/preview.jpg")
     red = pixel(r)
     assert r.headers["x-preview"] == "studio" and red[0] > 170 and red[1] < 110
-    assert c.get("/api/preview.jpg?cast=jessica,yola").headers["x-preview"] == "contoh"
+    assert c.get("/api/preview.jpg?cast=michelle,aisyah").headers["x-preview"] == "contoh"
     assert c.get("/api/preview.jpg?cast=../x").status_code == 404
 
     class Sending:
@@ -284,7 +317,7 @@ def test_livetalking_has_no_picker(settings, sm, monkeypatch):
     c = TestClient(create_app(Ctx(settings, sm, bus, orch)))
     c.post("/api/login", json={"password": "rahasia-panjang"})
     assert c.get("/api/characters").json()["available"] is False
-    assert cast(c, ids=["laras"]).status_code == 409
+    assert cast(c, ids=["wulan"]).status_code == 409
     assert c.get("/api/preview.jpg").status_code == 404
 
 
@@ -318,7 +351,7 @@ def test_old_database_gets_new_tables(tmp_path, settings):
             s.execute(__import__("sqlalchemy").text(f"DROP TABLE {t}"))
         s.commit()
     sm = make_sessionmaker(url)
-    assert CastPlan.load(sm).pick(sm, 1) == ["vania"]
+    assert CastPlan.load(sm).pick(sm, 1) == ["michelle"]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg tidak terpasang")
@@ -348,8 +381,11 @@ def test_character_video_has_picture_and_voice(tmp_path):
     assert r > 120 and g < 110
 
 
-def test_natural_voice_per_host_with_backup(settings, sm):
+def test_natural_voice_per_host_with_backup(settings, sm, monkeypatch):
     import httpx
+
+    for cid, v in (("michelle", "suara-a"), ("wulan", "suara-b")):
+        monkeypatch.setitem(ch.CHARACTERS, cid, replace(ch.CHARACTERS[cid], voice=v))
 
     from livehost.media.speech import ElevenLabsTTS
 
@@ -363,9 +399,9 @@ def test_natural_voice_per_host_with_backup(settings, sm):
         tts = ElevenLabsTTS("k", "eleven_flash_v2_5", "bawaan", NullTTS(), httpx.MockTransport(reply))
         orch, _ = make(settings, sm)
         orch.speaker.tts = tts
-        orch.set_cast(CastPlan(auto=False, size=2, ids=["vania", "laras"]))
-        assert orch.own_voice("vania")
-        for who in ("vania", "laras"):
+        orch.set_cast(CastPlan(auto=False, size=2, ids=["michelle", "wulan"]))
+        assert orch.own_voice("michelle")
+        for who in ("michelle", "wulan"):
             await orch.speaker.say("halo kak", who)
         assert (await tts.synth("kredit habis")).duration > 0  # suara cadangan, live tidak bisu
         tts.backup = None
@@ -374,27 +410,64 @@ def test_natural_voice_per_host_with_backup(settings, sm):
         await tts.aclose()
 
     asyncio.run(go())
-    assert [c[0].rsplit("/", 1)[-1] for c in calls[:2]] == [ch.CHARACTERS["vania"].voice, ch.CHARACTERS["laras"].voice]
-    assert calls[0][2] == "k" and len({c.voice for c in ch.CHARACTERS.values()}) == 8
+    assert [c[0].rsplit("/", 1)[-1] for c in calls[:2]] == ["suara-a", "suara-b"]
+    assert calls[0][2] == "k"
 
 
-def test_body_moves_smoothly_and_stays_on_table():
-    w, h = 360, 640
-    a, b = (ch.scene(["vania"], w, h, [(0, 0, 0, 0, lean, tall)]).astype(int) for lean, tall in ((0, 1), (.02, .995)))
-    diff = np.abs(a - b).max(2)
-    ty = round(ch.TABLE_Y * h)
-    assert diff[:ty // 2].max() > 40 and diff[ty:].max() == 0
-    poses = [pose(t / 25, .6) for t in range(500)]
-    assert max(abs(p[3] - q[3]) for p, q in zip(poses, poses[1:])) < .004
+def test_body_moves_but_table_studio_and_elbows_stay():
+    w, h, rest = 360, 640, ch.scene(["angela"], 360, 640).astype(int)
+    moved = ch.scene(["angela"], w, h, [Pose(yaw=6, pitch=3, roll=3, lean=2.5, near=.6, twist=5, breath=1, shrug=(.03, .03))]).astype(int)
+    diff = np.abs(rest - moved).max(2)
+    table = round(ch._place(["angela"], w, h, False)[0])
+    assert diff[:table].max() > 60  # badan bergerak
+    assert diff[table + 8:].max() <= 6 and diff[:40, :60].max() == 0  # meja, tangan yang bertumpu, dan studio diam: kamera tidak bergerak
+
+
+def stretch(r, pose):
+    """Luas tiap petak kulit dibanding aslinya: 0 atau kurang berarti terlipat."""
+    dx, dy = r.skin(pose)
+    x, y = r.x + dx, r.y + dy
+    ink = cv2.resize(r.img["cut"][..., 3], (r.nx, r.ny))[:-1, :-1] > 128
+    area = np.diff(x, axis=1)[:-1] * np.diff(y, axis=0)[:, :-1] - np.diff(y, axis=1)[:-1] * np.diff(x, axis=0)[:, :-1]
+    return area[ink] / rig.CELL ** 2
 
 
 @pytest.mark.parametrize("cid", list(ch.CHARACTERS))
-def test_half_blink_is_a_lowered_lid_not_a_blend(cid):
-    """Setengah kedip: bagian atas mata sudah kelopak, bagian bawahnya masih mata terbuka utuh (tidak berbayang)."""
-    full, half = (np.asarray(im).astype(int) for im in (ch._photos(cid)[2], ch._half_shut(cid)))
-    h, w = half.shape[:2]
-    for x in (w // 5, w - w // 5):
-        col = half[:, x, 3]
-        assert col[: h // 2].max() > 200  # kelopak menutup bagian atas
-        assert col[int(h * .72):].max() == 0 and full[int(h * .72), x, 3] > 0  # bawah tidak disentuh
-        assert ((col > 40) & (col < 200)).sum() < h * .4  # tepi tegas, bukan campuran
+def test_skin_never_tears(cid):
+    """Lengan, leher, dan rambut tetap menyambung, juga di pose terjauh sekalipun."""
+    r = rig.load(cid)
+    p = Pose(open=6.4, yaw=11, pitch=9, roll=7, lean=3.6, near=1, twist=9, breath=1, shrug=(.08, .08), hands=(.18, .10), reach=.08, brow=1,
+             smile=1, hair=(.06, .04))
+    for sign in (1, -1):
+        q = replace(p, yaw=p.yaw * sign, roll=p.roll * sign, lean=p.lean * sign, twist=p.twist * sign, hair=(p.hair[0] * -sign, p.hair[1]))
+        assert 0 < stretch(r, q).min() and stretch(r, q).max() < 2.6
+    for seed in range(3):  # gerakan yang benar-benar dipakai saat live, dengan semua reaksi sekaligus
+        a, line = Actor(ch.CHARACTERS[cid].motion, seed), Line(1, 14, lips.babble(14, seed), [(.3 + .4 * k, 1) for k in range(32)])
+        moves = [(g, 2 + 3 * i) for i, g in enumerate(GESTURES)]
+        for t in range(400):
+            pose = a.pose(t / 25, line, seed - 1, moves)
+            if t % 5 == 0:
+                assert stretch(r, pose).min() > .3, pose
+
+
+def test_actor_is_smooth_alive_and_follows_the_voice():
+    line = Line(1, 6, lips.babble(6, 3), [(.4 + .5 * k, .8) for k in range(11)])
+    a = Actor(seed=4)
+    poses = [a.pose(t / 25, line) for t in range(400)]
+    keys = ("yaw", "pitch", "roll", "lean", "near", "twist", "brow", "smile")
+    path = np.array([[getattr(p, k) for k in keys] + [*p.hands, *p.shrug] for p in poses])
+    step = np.abs(np.diff(path, axis=0)).max(0)
+    assert (step < (2, 2.2, 1.5, .5, .2, 1.5, .4, .3, .05, .05, .03, .03)).all()  # tidak ada sentakan antar gambar
+    assert path[:, 0].std() > .8 and path[:, 3].std() > .2  # kepala dan badan sama-sama bergerak
+    assert sum(p.lid == 1 for p in poses) >= 2 and len({p.gaze for p in poses}) >= 2  # berkedip dan melirik
+    talking, silent = path[30:170], path[230:]
+    assert np.abs(np.diff(talking[:, 1])).mean() > 1.3 * np.abs(np.diff(silent[:, 1])).mean()  # mengangguk saat bicara
+    assert talking[:, 8:10].max() > .03 and all(p.open == 0 for p in poses[180:])
+    b = Actor(seed=4)
+    b.pose(0)
+    assert b.pose(500).yaw == b.pose(500.01).yaw  # jeda lama tidak dikejar
+
+
+def test_two_listeners_react_and_face_each_other():
+    a = Actor(seed=1)
+    assert np.mean([a.pose(t / 25, None, 1).yaw for t in range(500)]) > 1.5  # menengok ke rekan di kanan

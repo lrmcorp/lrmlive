@@ -214,20 +214,22 @@ Setelah izin ditambah, hubungkan ulang tokonya di Pengaturan. Sinkron pertama me
 
 ## 5. Host, demo produk, dan layar live
 
-- **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 8 wanita buatan AI: Vania, Laras, Jessica,
-  Citra, Felicia, Nadia, Clarissa, dan Yola. Bawaannya **Otomatis**: tiap live memakai host lain, bergantian di antara 4 host per toko.
+- **Host:** menu **Pengaturan**, bagian **Karakter host** (hanya Pemilik). Ada 4 wanita buatan AI: Michelle, Angela,
+  Wulan, dan Aisyah. Bawaannya **Otomatis**: tiap live memakai host lain, bergantian di antara 2 host per toko, jadi cukup untuk dua toko.
   Bisa juga dipilih sendiri. Satu live bisa dibawakan satu host, atau dua host di kiri dan kanan yang bicara bergantian.
   Satu host hanya untuk satu toko (aturan 4).
 - **Detail karakter:** `livehost/media/hosts/<id>/host.json` (penampilan, sifat, cara bicara, kalimat khas). Dashboard, prompt
   AI, dan layar live membaca berkas yang sama, jadi karakternya konsisten di setiap live.
+- **Gerakan:** animasi rangka (`rig.py`, `acting.py`). Badan, bahu, leher, kepala, tangan, rambut, mata, dan bibir digerakkan saat itu
+  juga dari suara dan chat; kamera, studio, dan meja diam. Sifat gerak tiap host ada di `motion` pada `host.json`. Host baru dibuat
+  dengan `tools/make_host_rig.py`.
 - **Demo produk:** menu **Pengaturan**, bagian **Demo produk**. Unggah foto atau video asli produk per langkah dan tulis
   penjelasannya. Saat produk dibahas, tiap langkah tampil besar di depan host selama kalimatnya diucapkan. Kalau ada komentar yang memotong,
   langkah itu diulang. Berkasnya di `data/demo`.
 - **Lihat layar:** menu **Pantau live**, kartu **Layar live**. Selama live, gambarnya diambil dari frame yang dikirim ke
   Shopee (tanda **Sedang tayang**). Di luar itu gambarnya studio (tanda **Pratinjau**).
 - **Suara alami (disarankan):** `TTS_PROVIDER=elevenlabs` di `deploy/.env` dan kunci API di `deploy/secrets/elevenlabs_api_key`.
-  Tiap host punya suara tetap (`voice` di `host.json`). Tambahkan dulu kedelapan suara itu ke **My Voices** di ElevenLabs
-  supaya bisa dipakai lewat API. Pakai paket berbayar (hak pakai komersial) dan cek kredit: sekitar 30.000 huruf, atau 15.000 kredit
+  Isi `voice` di `host.json` tiap host dengan id suara dari **My Voices** di ElevenLabs; selama kosong, semua host memakai suara bawaan. Pakai paket berbayar (hak pakai komersial) dan cek kredit: sekitar 30.000 huruf, atau 15.000 kredit
   dengan model `eleven_flash_v2_5`, per jam live kalau host bicara 60% waktu. Kalau kredit habis di tengah live, kalimat
   diucapkan Piper kalau terpasang; tanpa Piper, live berhenti bersuara dan kesalahannya muncul di dashboard.
 - **Suara gratis:** `TTS_PROVIDER=piper` dan `PIPER_MODEL`. Tinggi suara tiap host dibedakan dari satu model. Model Indonesia

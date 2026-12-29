@@ -34,7 +34,8 @@ Login dashboard: nama pengguna `admin`, password dicetak di terminal. `--llm cla
 | `livehost/show/orchestrator.py` | Rotasi produk, klip demo, obrolan tanpa jeda, sapaan, CTA, voucher, menyambung pertanyaan ke obrolan, stop darurat | Komponen 4 |
 | `livehost/media/compositor.py` | Avatar + klip + banner + label AI konstan di setiap frame -> RTMP | Aturan 2 & 3 |
 | `livehost/media/speech.py` | Adapter TTS (Piper) dan avatar (LiveTalking) | Pendukung |
-| `livehost/media/characters.py`, `stage.py` | 8 host wanita realistis buatan AI di studio, sendirian atau berdua, tanpa GPU, gerak mulut dari suara | Aturan 3, 4 & 5 |
+| `livehost/media/characters.py`, `stage.py` | 4 host wanita realistis buatan AI di studio, sendirian atau berdua, tanpa GPU | Aturan 3, 4 & 5 |
+| `livehost/media/rig.py`, `acting.py`, `lips.py` | Animasi rangka: foto host digerakkan tulang (badan, leher, kepala, bahu, tangan, rambut), sifat gerak tiap host, dan bentuk bibir dari suara | Aturan 3 |
 | `livehost/shopee/` | Klien Open Platform v2 (tanda tangan HMAC, token terenkripsi, endpoint livestream) + tiruan | Pendukung |
 | `livehost/dashboard/` | Pantau, komentar tak terjawab, ambil alih, stop darurat, log ucapan + fakta, laporan | Komponen 5 |
 | `livehost/reports.py` | GMV per jam, konversi, tonton, komentar terjawab, latensi; AI vs manusia | Komponen 6 |
